@@ -1,0 +1,77 @@
+name: Build ss
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+            c_compiler: cl
+            artifact_name: ss-windows-x64
+            bin_path: build/Release/ss.exe
+          - os: ubuntu-latest
+            target: linux
+            c_compiler: gcc
+            artifact_name: ss-linux-x64
+            bin_path: build/ss
+          - os: macos-latest
+            target: macos
+            c_compiler: clang
+            artifact_name: ss-macos-arm64
+            bin_path: build/ss
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build static LuaJIT & libyaml (POSIX)
+        if: runner.os != 'Windows'
+        run: bash scripts/build_deps.sh
+
+      - name: Build static LuaJIT & libyaml (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Run Lua dependency builder (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command luajit -ErrorAction SilentlyContinue) {
+            luajit scripts/build_deps.lua
+          } elseif (Get-Command lua -ErrorAction SilentlyContinue) {
+            lua scripts/build_deps.lua
+          } else {
+            # Bootstrap LuaJIT directly if no lua interpreter is preinstalled on runner
+            git clone --depth 1 https://github.com/LuaJIT/LuaJIT.git pkg/src/windows/LuaJIT
+            Push-Location pkg/src/windows/LuaJIT/src
+            cmd /c msvcbuild.bat static
+            Pop-Location
+            .\pkg\src\windows\LuaJIT\src\luajit.exe scripts/build_deps.lua
+          }
+
+      - name: Configure CMake
+        run: >
+          cmake -B build -S .
+          -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        working-directory: build
+        run: ctest --build-config Release --output-on-failure --no-tests=ignore
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.bin_path }}
+          if-no-files-found: error
