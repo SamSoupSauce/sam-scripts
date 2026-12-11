@@ -12,49 +12,25 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: windows
             c_compiler: cl
             artifact_name: ss-windows-x64
-            bin_path: build/Release/ss.exe
+            bin_path: ss.exe
           - os: ubuntu-latest
-            target: linux
             c_compiler: gcc
             artifact_name: ss-linux-x64
-            bin_path: build/ss
+            bin_path: ss
           - os: macos-latest
-            target: macos
             c_compiler: clang
             artifact_name: ss-macos-arm64
-            bin_path: build/ss
+            bin_path: ss
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build static LuaJIT & libyaml (POSIX)
-        if: runner.os != 'Windows'
-        run: bash scripts/build_deps.sh
-
-      - name: Build static LuaJIT & libyaml (Windows)
+      - name: Setup MSVC environment (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Run Lua dependency builder (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (Get-Command luajit -ErrorAction SilentlyContinue) {
-            luajit scripts/build_deps.lua
-          } elseif (Get-Command lua -ErrorAction SilentlyContinue) {
-            lua scripts/build_deps.lua
-          } else {
-            # Bootstrap LuaJIT directly if no lua interpreter is preinstalled on runner
-            git clone --depth 1 https://github.com/LuaJIT/LuaJIT.git pkg/src/windows/LuaJIT
-            Push-Location pkg/src/windows/LuaJIT/src
-            cmd /c msvcbuild.bat static
-            Pop-Location
-            .\pkg\src\windows\LuaJIT\src\luajit.exe scripts/build_deps.lua
-          }
 
       - name: Configure CMake
         run: >

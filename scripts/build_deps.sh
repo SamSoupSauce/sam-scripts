@@ -11,7 +11,7 @@ esac
 
 SRC_DIR="$ROOT_DIR/pkg/src/$OS_NAME"
 ART_DIR="$ROOT_DIR/pkg/artifacts/$OS_NAME"
-INC_DIR="$ART_DIR/include"
+INC_DIR="$ART_DIR/headers"
 LIB_DIR="$ART_DIR/libraries"
 
 mkdir -p "$SRC_DIR" "$INC_DIR" "$LIB_DIR"

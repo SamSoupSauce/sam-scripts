@@ -86,7 +86,7 @@ local root    = resolve_root()
 local os_name = detect_os()
 local src_dir = join(root, "pkg", "src", os_name)
 local art_dir = join(root, "pkg", "artifacts", os_name)
-local inc_dir = join(art_dir, "include")
+local inc_dir = join(art_dir, "headers")
 local lib_dir = join(art_dir, "libraries")
 
 mkdir_p(src_dir)
