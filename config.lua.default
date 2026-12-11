@@ -1,0 +1,27 @@
+-- config.lua.default — Copy to config.lua (gitignored) or configure via env vars.
+return {
+    -- Any OpenAI-compatible endpoint (OpenAI, OpenRouter, DeepInfra, llama.cpp, Ollama, etc.)
+    base_url = os.getenv("SS_API_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1",
+    api_key  = os.getenv("SS_API_KEY") or os.getenv("OPENAI_API_KEY") or "",
+    model    = os.getenv("SS_MODEL")   or "gpt-4o-mini",
+
+    -- Agent loop & output limits
+    max_steps             = 16,
+    max_tool_output_bytes = 16384,
+
+    -- Context management
+    context_window_tokens = 128000,
+    prune_threshold       = 0.75, -- auto-prune when estimated context exceeds 75%
+    keep_recent_turns     = 4,    -- recent user/assistant turns preserved during auto-prune
+
+    -- Network & telemetry
+    http_timeout_sec      = 120,
+    max_retries           = 3,
+    show_token_usage      = true,
+
+    -- Persistent turn journal under ~/.ss/
+    journal_file          = "journal.json",
+
+    -- Background HTTP/SSE daemon bind port on 127.0.0.1 (0 = ephemeral)
+    daemon_port           = tonumber(os.getenv("SS_DAEMON_PORT")) or 7742,
+}

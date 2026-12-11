@@ -1,0 +1,10 @@
+{
+  "display_version": "LibYAML 0.2.5",
+  "executed_scripts": [
+    "scripts/build_and_install.lua"
+  ],
+  "name": "libyaml",
+  "os": "windows",
+  "skipped_scripts": [],
+  "version": "0.2.5"
+}

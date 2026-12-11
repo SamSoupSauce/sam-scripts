@@ -1,0 +1,5 @@
+﻿{
+  "name": "core-tools",
+  "description": "Core filesystem and shell execution tools for ss chat",
+  "default_version": "0.1.0"
+}

@@ -1,0 +1,10 @@
+{
+  "display_version": "LuaJIT 2.1",
+  "executed_scripts": [
+    "scripts/build_and_install.lua"
+  ],
+  "name": "luajit",
+  "os": "windows",
+  "skipped_scripts": [],
+  "version": "2.1"
+}

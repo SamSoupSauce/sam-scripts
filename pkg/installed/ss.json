@@ -1,0 +1,11 @@
+{
+  "display_version": "Sam Scripts v0.1.0",
+  "executed_scripts": [
+    "scripts/post_install.lua",
+    "scripts/check_env.lua"
+  ],
+  "name": "ss",
+  "os": "windows",
+  "skipped_scripts": [],
+  "version": "0.1.0"
+}

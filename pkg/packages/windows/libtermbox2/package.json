@@ -1,0 +1,8 @@
+﻿{
+  "name": "libtermbox2",
+  "description": "Single-header TUI library (termbox2) with 24-bit TrueColor support",
+  "default_version": "2.4.0",
+  "installer": "install.lua",
+  "headers": ["termbox2.h"],
+  "defines": ["TB_OPT_ATTR_W=32"]
+}

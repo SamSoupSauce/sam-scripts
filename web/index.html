@@ -1,0 +1,1187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ss daemon — Web Console</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --panel2: #1c222b;
+      --border: #2b3240;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --yellow: #d29922;
+      --red: #f85149;
+      --code-bg: #0b0f14;
+      --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
+    .app { display: flex; flex-direction: column; height: 100vh; }
+
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--yellow); display: inline-block; }
+    .dot.live { background: var(--green); }
+    .dot.err { background: var(--red); }
+
+    .hud { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; }
+    .pill {
+      padding: 4px 8px; border-radius: 6px; background: var(--panel2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill strong { color: var(--text); font-weight: 600; }
+    .pill.accent { color: var(--accent); border-color: #294872; }
+
+    button, select, input, textarea {
+      font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    button, select { padding: 5px 10px; cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; font-weight: 600; }
+    button.danger { border-color: #6e2d2c; color: var(--red); }
+    button.danger:hover { border-color: var(--red); background: #2d1417; }
+    button.sm { padding: 3px 8px; font-size: 12px; }
+    button:disabled { opacity: 0.5; cursor: default; }
+
+    .workspace { flex: 1; display: flex; min-height: 0; }
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+    #transcript {
+      flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .msg {
+      max-width: 960px; width: 100%; margin: 0 auto; padding: 12px 15px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel); line-height: 1.55;
+    }
+    .msg.user { background: #142235; border-color: #26456c; }
+    .msg.assistant { background: var(--panel); }
+    .msg-role {
+      font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--muted); margin-bottom: 6px;
+    }
+    .msg.user .msg-role { color: var(--accent); }
+
+    details.log-item {
+      max-width: 960px; width: 100%; margin: 0 auto; border: 1px solid var(--border);
+      border-radius: 6px; background: var(--code-bg); font-family: var(--mono); font-size: 12px;
+    }
+    details.log-item > summary {
+      padding: 6px 10px; cursor: pointer; color: var(--muted); list-style: none; user-select: none;
+    }
+    details.log-item > summary::before { content: "▸ "; color: var(--accent); }
+    details.log-item[open] > summary::before { content: "▾ "; }
+    details.log-item.err > summary { color: var(--red); }
+    details.log-item.tool > summary { color: var(--yellow); }
+    details.log-item pre {
+      margin: 0; padding: 8px 10px; border-top: 1px solid var(--border);
+      white-space: pre-wrap; word-break: break-word; color: var(--text); max-height: 360px; overflow: auto;
+    }
+
+    .token-line {
+      max-width: 960px; width: 100%; margin: 0 auto; font-family: var(--mono); font-size: 11px;
+      color: var(--muted); text-align: right; padding-right: 4px;
+    }
+
+    .md pre {
+      background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; margin: 8px 0;
+    }
+    .md code {
+      background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); font-size: 0.92em;
+    }
+    .md pre code { background: none; padding: 0; }
+    .md h1, .md h2, .md h3 { margin: 10px 0 6px; font-size: 1.08em; color: var(--text); }
+    .md p { margin: 6px 0; }
+    .md ul { margin: 6px 0; padding-left: 20px; }
+
+    /* Management Drawer */
+    aside#drawer {
+      width: 440px; max-width: 100vw; background: var(--panel); border-left: 1px solid var(--border);
+      display: none; flex-direction: column; min-height: 0;
+    }
+    aside#drawer.open { display: flex; }
+    .tabs {
+      display: flex; border-bottom: 1px solid var(--border); background: var(--panel2);
+    }
+    .tab-btn {
+      flex: 1; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+      padding: 10px 8px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600;
+    }
+    .tab-btn.active {
+      color: var(--text); border-bottom-color: var(--accent); background: var(--panel);
+    }
+    .tab-pane {
+      display: none; flex: 1; flex-direction: column; overflow-y: auto; padding: 12px; gap: 10px;
+    }
+    .tab-pane.active { display: flex; }
+
+    .pane-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pane-bar input { flex: 1; min-width: 120px; padding: 5px 8px; font-size: 12.5px; }
+
+    .item-card {
+      border: 1px solid var(--border); border-radius: 7px; padding: 10px; background: var(--panel2);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .item-card.disabled { opacity: 0.65; }
+    .item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .item-title { font-family: var(--mono); font-weight: 600; font-size: 13px; color: var(--text); word-break: break-word; }
+    .item-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--mono); font-size: 11px; }
+    .tag {
+      padding: 1px 6px; border-radius: 4px; background: var(--code-bg); border: 1px solid var(--border); color: var(--muted);
+    }
+    .tag.ok { color: var(--green); border-color: #265432; }
+    .tag.warn { color: var(--yellow); border-color: #5c4416; }
+    .tag.accent { color: var(--accent); border-color: #294872; }
+    .tag.err { color: var(--red); border-color: #6e2d2c; }
+
+    /* Toggle switch */
+    .switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; gap: 6px; font-size: 12px; font-family: var(--mono); }
+    .switch input { cursor: pointer; width: 16px; height: 16px; accent-color: var(--green); }
+
+    .pkg-confirm {
+      border: 1px solid #6e521b; background: #1e180c; border-radius: 6px; padding: 10px;
+      display: none; flex-direction: column; gap: 8px; font-size: 12.5px;
+    }
+    .pkg-confirm.open { display: flex; }
+    pre.pkg-out {
+      margin: 0; padding: 8px; background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 6px; font-family: var(--mono); font-size: 11.5px; max-height: 180px;
+      overflow: auto; white-space: pre-wrap; word-break: break-word;
+    }
+
+    .composer-wrap {
+      padding: 12px 20px 16px; background: var(--panel); border-top: 1px solid var(--border);
+    }
+    .composer {
+      max-width: 960px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end;
+    }
+    textarea#prompt {
+      flex: 1; min-height: 58px; max-height: 220px; resize: vertical;
+      background: var(--code-bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px; font-family: var(--font); font-size: 14px; line-height: 1.45;
+    }
+    textarea#prompt:focus { outline: none; border-color: var(--accent); }
+    .composer-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+    .hint { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); display: none;
+      align-items: center; justify-content: center; z-index: 20; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: 520px; max-width: 95vw; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px;
+      max-height: 90vh; overflow-y: auto;
+    }
+    .modal-box label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    .modal-box input, .modal-box textarea, .modal-box select {
+      width: 100%; padding: 7px 9px; font-size: 13px; background: var(--code-bg);
+    }
+    .modal-box textarea { min-height: 68px; resize: vertical; }
+    .err-banner { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; }
+    .err-banner.open { display: block; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <span id="conn-dot" class="dot"></span>
+      <span>ss daemon</span>
+      <span id="status-label" class="hint">connecting...</span>
+    </div>
+    <div class="hud">
+      <span class="pill">pid: <strong id="hud-pid">-</strong></span>
+      <span class="pill">model: <strong id="hud-model">-</strong></span>
+      <span class="pill accent"><strong id="hud-badge">tok:0 ctx:0.0%</strong></span>
+      <span class="pill">session: <strong id="hud-session">default</strong></span>
+      <button id="btn-tools-shortcut" type="button" class="sm">Tools</button>
+      <button id="btn-pkgs-shortcut" type="button" class="sm">Packages</button>
+      <button id="btn-journal-shortcut" type="button" class="sm">Journal</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <main class="main">
+      <div id="transcript"></div>
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea id="prompt" placeholder="Ask ss anything, or run /help, /compact, /model ... (Ctrl+Enter to send)"></textarea>
+          <div class="composer-actions">
+            <button id="btn-send" class="primary" type="button">Send</button>
+            <span class="hint">Ctrl+Enter</span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <aside id="drawer">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tools" id="tab-btn-tools" type="button">Tools</button>
+        <button class="tab-btn" data-tab="packages" id="tab-btn-packages" type="button">Packages</button>
+        <button class="tab-btn" data-tab="journal" id="tab-btn-journal" type="button">Journal</button>
+        <button class="sm" id="btn-close-drawer" type="button" style="border:none;border-radius:0;padding:0 12px;" title="Close panel">✕</button>
+      </div>
+
+      <!-- Tools Tab -->
+      <section class="tab-pane active" id="pane-tools">
+        <div class="pane-bar">
+          <input id="tool-filter" type="text" placeholder="Filter tools..." />
+          <button id="btn-tools-all-on" class="sm" type="button">Enable All</button>
+          <button id="btn-tools-all-off" class="sm danger" type="button">Disable All</button>
+        </div>
+        <div id="tools-list"></div>
+      </section>
+
+      <!-- Packages Tab -->
+      <section class="tab-pane" id="pane-packages">
+        <div class="pane-bar">
+          <span class="hint" id="pkgs-os-label">OS: -</span>
+          <button id="btn-pkgs-refresh" class="sm" type="button">Refresh</button>
+        </div>
+        <div id="pkg-confirm" class="pkg-confirm">
+          <strong style="color:var(--yellow);">Install Script Confirmation Required</strong>
+          <div id="pkg-confirm-msg" class="hint"></div>
+          <div style="display:flex; gap:8px;">
+            <button id="btn-pkg-approve" class="primary sm" type="button">Approve &amp; Install (--yes)</button>
+            <button id="btn-pkg-cancel" class="sm" type="button">Cancel</button>
+          </div>
+        </div>
+        <div id="pkgs-list"></div>
+        <div>
+          <div class="hint" style="margin-bottom:4px;">Package Output Log</div>
+          <pre id="pkg-output" class="pkg-out">(no package commands run yet)</pre>
+        </div>
+      </section>
+
+      <!-- Journal Tab -->
+      <section class="tab-pane" id="pane-journal">
+        <div class="pane-bar">
+          <button id="btn-journal-add" class="primary sm" type="button">+ New Entry</button>
+          <button id="btn-journal-refresh" class="sm" type="button">Refresh</button>
+          <button id="btn-journal-clear" class="sm danger" type="button">Clear All</button>
+        </div>
+        <div id="journal-list"></div>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<!-- Bearer Token Modal -->
+<div id="auth-modal" class="modal-backdrop">
+  <div class="modal-box" style="width:420px;">
+    <strong>Daemon Bearer Token Required</strong>
+    <span class="hint">Paste the token from ~/.ss/daemon.token or launch via <code>ss web</code>.</span>
+    <input id="token-input" type="password" placeholder="Hex bearer token..." />
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button id="btn-save-token" class="primary" type="button">Connect</button>
+    </div>
+  </div>
+</div>
+
+<!-- Journal Create / Edit Modal -->
+<div id="journal-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <strong id="jm-title">Edit Journal Entry</strong>
+    <div id="jm-error" class="err-banner"></div>
+    <label>
+      Request Summary
+      <textarea id="jm-request" placeholder="1-3 sentence summary of task/note..."></textarea>
+    </label>
+    <label>
+      Latest Attempt Summary (optional)
+      <textarea id="jm-attempt" placeholder="Summary of latest attempt / outcome..."></textarea>
+    </label>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <label style="flex:1; min-width:140px;">
+        Status
+        <select id="jm-status">
+          <option value="completed">completed</option>
+          <option value="in_progress">in_progress</option>
+          <option value="failed">failed</option>
+          <option value="max_steps_reached">max_steps_reached</option>
+        </select>
+      </label>
+      <label style="flex:1; min-width:140px;">
+        Include in System Prompt
+        <select id="jm-include">
+          <option value="default">default (last 3 turns)</option>
+          <option value="true">true (force include)</option>
+          <option value="false">false (exclude)</option>
+        </select>
+      </label>
+      <label style="width:130px;">
+        Expires (turns)
+        <input id="jm-expires" type="number" min="1" placeholder="optional" />
+      </label>
+    </div>
+    <label>
+      Include Reason (required when Include=true and Expires != 3)
+      <input id="jm-reason" type="text" placeholder="Why this entry should remain in prompt context..." />
+    </label>
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+      <button id="jm-cancel" type="button">Cancel</button>
+      <button id="jm-save" class="primary" type="button">Save Entry</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const TOKEN_KEY = "ss_daemon_token";
+  const urlObj = new URL(window.location.href);
+  const qToken = urlObj.searchParams.get("token");
+  const sessionId = urlObj.searchParams.get("session") || "default";
+
+  if (qToken) {
+    localStorage.setItem(TOKEN_KEY, qToken);
+    urlObj.searchParams.delete("token");
+    window.history.replaceState({}, "", urlObj.toString());
+  }
+
+  let token = localStorage.getItem(TOKEN_KEY) || "";
+  let es = null;
+  let activeAssistantEl = null;
+  let activeAssistantText = "";
+  let activeThinkEl = null;
+  let activeThinkText = "";
+
+  let stateTools = [];
+  let statePackages = [];
+  let stateJournal = [];
+  let stateOs = "";
+  let pendingPkgInstall = null;
+  let editingJournalId = null;
+
+  const els = {
+    dot: document.getElementById("conn-dot"),
+    statusLabel: document.getElementById("status-label"),
+    pid: document.getElementById("hud-pid"),
+    model: document.getElementById("hud-model"),
+    badge: document.getElementById("hud-badge"),
+    session: document.getElementById("hud-session"),
+    transcript: document.getElementById("transcript"),
+    prompt: document.getElementById("prompt"),
+    send: document.getElementById("btn-send"),
+    drawer: document.getElementById("drawer"),
+    closeDrawer: document.getElementById("btn-close-drawer"),
+    toolFilter: document.getElementById("tool-filter"),
+    toolsList: document.getElementById("tools-list"),
+    toolsAllOn: document.getElementById("btn-tools-all-on"),
+    toolsAllOff: document.getElementById("btn-tools-all-off"),
+    pkgsOsLabel: document.getElementById("pkgs-os-label"),
+    pkgsList: document.getElementById("pkgs-list"),
+    pkgsRefresh: document.getElementById("btn-pkgs-refresh"),
+    pkgConfirm: document.getElementById("pkg-confirm"),
+    pkgConfirmMsg: document.getElementById("pkg-confirm-msg"),
+    pkgApprove: document.getElementById("btn-pkg-approve"),
+    pkgCancel: document.getElementById("btn-pkg-cancel"),
+    pkgOutput: document.getElementById("pkg-output"),
+    journalList: document.getElementById("journal-list"),
+    journalAdd: document.getElementById("btn-journal-add"),
+    journalRefresh: document.getElementById("btn-journal-refresh"),
+    journalClear: document.getElementById("btn-journal-clear"),
+    authModal: document.getElementById("auth-modal"),
+    tokenInput: document.getElementById("token-input"),
+    saveTokenBtn: document.getElementById("btn-save-token"),
+    jmModal: document.getElementById("journal-modal"),
+    jmTitle: document.getElementById("jm-title"),
+    jmError: document.getElementById("jm-error"),
+    jmRequest: document.getElementById("jm-request"),
+    jmAttempt: document.getElementById("jm-attempt"),
+    jmStatus: document.getElementById("jm-status"),
+    jmInclude: document.getElementById("jm-include"),
+    jmExpires: document.getElementById("jm-expires"),
+    jmReason: document.getElementById("jm-reason"),
+    jmCancel: document.getElementById("jm-cancel"),
+    jmSave: document.getElementById("jm-save"),
+  };
+
+  els.session.textContent = sessionId;
+
+  function openTab(tabName) {
+    els.drawer.classList.add("open");
+    document.querySelectorAll(".tab-btn").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.tab === tabName);
+    });
+    document.querySelectorAll(".tab-pane").forEach(function (p) {
+      p.classList.toggle("active", p.id === "pane-" + tabName);
+    });
+  }
+
+  document.querySelectorAll(".tab-btn").forEach(function (b) {
+    b.addEventListener("click", function () { openTab(b.dataset.tab); });
+  });
+  document.getElementById("btn-tools-shortcut").addEventListener("click", function () { openTab("tools"); });
+  document.getElementById("btn-pkgs-shortcut").addEventListener("click", function () { openTab("packages"); });
+  document.getElementById("btn-journal-shortcut").addEventListener("click", function () { openTab("journal"); });
+  els.closeDrawer.addEventListener("click", function () { els.drawer.classList.remove("open"); });
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderInlineMd(line) {
+    let out = escHtml(line);
+    out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    return out;
+  }
+
+  function renderMarkdown(raw) {
+    const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
+    let html = "";
+    let inCode = false;
+    let codeBuf = [];
+    let inList = false;
+
+    function flushList() {
+      if (inList) { html += "</ul>"; inList = false; }
+    }
+
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (ln.startsWith("```")) {
+        flushList();
+        if (!inCode) {
+          inCode = true;
+          codeBuf = [];
+        } else {
+          html += "<pre><code>" + escHtml(codeBuf.join("\n")) + "</code></pre>";
+          inCode = false;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.push(ln);
+        continue;
+      }
+      const h = ln.match(/^(#{1,3})\s+(.*)$/);
+      if (h) {
+        flushList();
+        const tag = "h" + h[1].length;
+        html += "<" + tag + ">" + renderInlineMd(h[2]) + "</" + tag + ">";
+        continue;
+      }
+      const li = ln.match(/^\s*[-*]\s+(.*)$/);
+      if (li) {
+        if (!inList) { html += "<ul>"; inList = true; }
+        html += "<li>" + renderInlineMd(li[1]) + "</li>";
+        continue;
+      }
+      flushList();
+      if (ln.trim() === "") continue;
+      html += "<p>" + renderInlineMd(ln) + "</p>";
+    }
+    flushList();
+    if (inCode) {
+      html += "<pre><code>" + escHtml(codeBuf.join("\n")) + "</code></pre>";
+    }
+    return html || "<p></p>";
+  }
+
+  function scrollBottom() {
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+  }
+
+  function addMessage(role, text, isMarkdown) {
+    const div = document.createElement("div");
+    div.className = "msg " + role;
+    const label = document.createElement("div");
+    label.className = "msg-role";
+    label.textContent = role;
+    const body = document.createElement("div");
+    body.className = "md";
+    if (isMarkdown) body.innerHTML = renderMarkdown(text);
+    else body.textContent = text;
+    div.appendChild(label);
+    div.appendChild(body);
+    els.transcript.appendChild(div);
+    scrollBottom();
+    return body;
+  }
+
+  function addCollapsibleLog(title, bodyText, kindClass) {
+    const det = document.createElement("details");
+    det.className = "log-item " + (kindClass || "");
+    const sum = document.createElement("summary");
+    sum.textContent = title;
+    const pre = document.createElement("pre");
+    pre.textContent = bodyText;
+    det.appendChild(sum);
+    det.appendChild(pre);
+    els.transcript.appendChild(det);
+    scrollBottom();
+    return pre;
+  }
+
+  function addTokenSummary(line) {
+    const div = document.createElement("div");
+    div.className = "token-line";
+    div.textContent = line;
+    els.transcript.appendChild(div);
+    scrollBottom();
+  }
+
+  async function apiFetch(path, opts) {
+    opts = opts || {};
+    const headers = Object.assign({}, opts.headers || {});
+    if (token) headers["Authorization"] = "Bearer " + token;
+    const resp = await fetch(path, Object.assign({}, opts, { headers }));
+    if (resp.status === 401) {
+      els.authModal.classList.add("open");
+      throw new Error("Unauthorized");
+    }
+    return resp.json();
+  }
+
+  /* ---------------- Tools UI ---------------- */
+  function renderTools() {
+    const filter = els.toolFilter.value.trim().toLowerCase();
+    const enabledCount = stateTools.filter(function (t) { return t.enabled; }).length;
+    document.getElementById("tab-btn-tools").textContent = "Tools (" + enabledCount + "/" + stateTools.length + ")";
+    els.toolsList.innerHTML = "";
+
+    const shown = stateTools.filter(function (t) {
+      return !filter || t.name.toLowerCase().includes(filter) || (t.description || "").toLowerCase().includes(filter);
+    });
+    if (shown.length === 0) {
+      const emp = document.createElement("div");
+      emp.className = "hint";
+      emp.textContent = "(no matching tools)";
+      els.toolsList.appendChild(emp);
+      return;
+    }
+
+    shown.forEach(function (t) {
+      const card = document.createElement("div");
+      card.className = "item-card" + (t.enabled ? "" : " disabled");
+
+      const head = document.createElement("div");
+      head.className = "item-head";
+
+      const titleWrap = document.createElement("div");
+      titleWrap.style.display = "flex";
+      titleWrap.style.alignItems = "center";
+      titleWrap.style.gap = "6px";
+      const nameEl = document.createElement("span");
+      nameEl.className = "item-title";
+      nameEl.textContent = t.name;
+      const rt = document.createElement("span");
+      rt.className = "tag";
+      rt.textContent = t.runtime || "shell";
+      titleWrap.appendChild(nameEl);
+      titleWrap.appendChild(rt);
+
+      const sw = document.createElement("label");
+      sw.className = "switch";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !!t.enabled;
+      cb.addEventListener("change", function () {
+        toggleTool(t.name, cb.checked);
+      });
+      const lbl = document.createElement("span");
+      lbl.textContent = t.enabled ? "on" : "off";
+      sw.appendChild(cb);
+      sw.appendChild(lbl);
+
+      head.appendChild(titleWrap);
+      head.appendChild(sw);
+
+      const desc = document.createElement("div");
+      desc.className = "item-desc";
+      desc.textContent = t.description || "";
+
+      card.appendChild(head);
+      card.appendChild(desc);
+      els.toolsList.appendChild(card);
+    });
+  }
+
+  async function toggleTool(name, enabled) {
+    try {
+      const res = await apiFetch("/api/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, name: name, enabled: enabled }),
+      });
+      if (res.ok && res.tools) {
+        stateTools = res.tools;
+        renderTools();
+      }
+    } catch (e) {
+      addCollapsibleLog("[error] Failed toggling tool", String(e), "err");
+    }
+  }
+
+  els.toolFilter.addEventListener("input", renderTools);
+  els.toolsAllOn.addEventListener("click", function () { toggleTool("*", true); });
+  els.toolsAllOff.addEventListener("click", function () { toggleTool("*", false); });
+
+  /* ---------------- Packages UI ---------------- */
+  function renderPackages() {
+    const instCount = statePackages.filter(function (p) { return p.installed; }).length;
+    document.getElementById("tab-btn-packages").textContent = "Packages (" + instCount + "/" + statePackages.length + ")";
+    els.pkgsOsLabel.textContent = "OS: " + (stateOs || "auto");
+    els.pkgsList.innerHTML = "";
+
+    if (statePackages.length === 0) {
+      const emp = document.createElement("div");
+      emp.className = "hint";
+      emp.textContent = "(no packages found)";
+      els.pkgsList.appendChild(emp);
+      return;
+    }
+
+    statePackages.forEach(function (p) {
+      const card = document.createElement("div");
+      card.className = "item-card";
+
+      const head = document.createElement("div");
+      head.className = "item-head";
+      const nameEl = document.createElement("span");
+      nameEl.className = "item-title";
+      nameEl.textContent = p.name;
+
+      const tags = document.createElement("div");
+      tags.className = "tag-row";
+      const stTag = document.createElement("span");
+      stTag.className = "tag " + (p.installed ? "ok" : "");
+      stTag.textContent = p.installed ? ("installed:" + (p.installed_version || p.default_version)) : ("available:" + p.default_version);
+      tags.appendChild(stTag);
+      if (p.scripts && p.scripts.length > 0) {
+        const scTag = document.createElement("span");
+        scTag.className = "tag warn";
+        scTag.textContent = p.scripts.length + " hook(s)";
+        tags.appendChild(scTag);
+      }
+      head.appendChild(nameEl);
+      head.appendChild(tags);
+
+      const desc = document.createElement("div");
+      desc.className = "item-desc";
+      desc.textContent = p.description || "";
+
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "6px";
+      actions.style.flexWrap = "wrap";
+
+      const btnInst = document.createElement("button");
+      btnInst.className = p.installed ? "sm" : "primary sm";
+      btnInst.textContent = p.installed ? "Reinstall" : "Install";
+      btnInst.addEventListener("click", function () { runPkgCmd(["install", p.name], p.name); });
+      actions.appendChild(btnInst);
+
+      if (p.installed) {
+        const btnRem = document.createElement("button");
+        btnRem.className = "sm danger";
+        btnRem.textContent = "Remove";
+        btnRem.addEventListener("click", function () {
+          if (window.confirm("Remove installed package '" + p.name + "'?")) {
+            runPkgCmd(["remove", p.name]);
+          }
+        });
+        actions.appendChild(btnRem);
+      }
+
+      const btnInfo = document.createElement("button");
+      btnInfo.className = "sm";
+      btnInfo.textContent = "Info";
+      btnInfo.addEventListener("click", function () { runPkgCmd(["info", p.name]); });
+      actions.appendChild(btnInfo);
+
+      card.appendChild(head);
+      card.appendChild(desc);
+      card.appendChild(actions);
+      els.pkgsList.appendChild(card);
+    });
+  }
+
+  async function runPkgCmd(argv, installPkgName) {
+    els.pkgOutput.textContent = "$ ss pkg " + argv.join(" ") + "\n(running...)";
+    els.pkgConfirm.classList.remove("open");
+    try {
+      const res = await apiFetch("/api/pkg", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, argv: argv }),
+      });
+      const outText = (res.output && res.output.length > 0) ? res.output.join("\n") : "";
+      if (res.needs_confirm && installPkgName) {
+        pendingPkgInstall = installPkgName;
+        els.pkgConfirmMsg.textContent = res.confirm_prompt || ("Execute install Lua script(s) for " + installPkgName + "?");
+        els.pkgConfirm.classList.add("open");
+        els.pkgOutput.textContent = "$ ss pkg " + argv.join(" ") + "\n" + outText + "\n[awaiting confirmation]";
+        return;
+      }
+      els.pkgOutput.textContent = "$ ss pkg " + argv.join(" ") + "\n" + (outText || (res.error ? ("Error: " + res.error) : "Done."));
+      if (res.packages) statePackages = res.packages;
+      if (res.tools) stateTools = res.tools;
+      renderPackages();
+      renderTools();
+    } catch (e) {
+      els.pkgOutput.textContent = "Request failed: " + String(e);
+    }
+  }
+
+  els.pkgApprove.addEventListener("click", function () {
+    const name = pendingPkgInstall;
+    pendingPkgInstall = null;
+    els.pkgConfirm.classList.remove("open");
+    if (name) runPkgCmd(["install", name, "--yes"], null);
+  });
+  els.pkgCancel.addEventListener("click", function () {
+    pendingPkgInstall = null;
+    els.pkgConfirm.classList.remove("open");
+  });
+  els.pkgsRefresh.addEventListener("click", async function () {
+    try {
+      const res = await apiFetch("/api/packages" + (stateOs ? "?os=" + encodeURIComponent(stateOs) : ""));
+      if (res.ok && res.packages) {
+        stateOs = res.os || stateOs;
+        statePackages = res.packages;
+        renderPackages();
+      }
+    } catch (e) {}
+  });
+
+  /* ---------------- Journal UI ---------------- */
+  function renderJournal() {
+    document.getElementById("tab-btn-journal").textContent = "Journal (" + stateJournal.length + ")";
+    els.journalList.innerHTML = "";
+    if (stateJournal.length === 0) {
+      const emp = document.createElement("div");
+      emp.className = "hint";
+      emp.textContent = "(journal is empty)";
+      els.journalList.appendChild(emp);
+      return;
+    }
+
+    stateJournal.forEach(function (j, idx) {
+      const card = document.createElement("div");
+      card.className = "item-card";
+
+      const head = document.createElement("div");
+      head.className = "item-head";
+      const idEl = document.createElement("span");
+      idEl.className = "item-title";
+      idEl.textContent = "#" + (idx + 1) + " · " + (j.id || "?");
+      const tags = document.createElement("div");
+      tags.className = "tag-row";
+
+      const stTag = document.createElement("span");
+      stTag.className = "tag " + (j.status === "completed" ? "ok" : (j.status === "failed" ? "err" : "warn"));
+      stTag.textContent = j.status || "?";
+      tags.appendChild(stTag);
+
+      if (j.include === true) {
+        const inc = document.createElement("span");
+        inc.className = "tag accent";
+        inc.textContent = "included";
+        tags.appendChild(inc);
+      } else if (j.include === false) {
+        const exc = document.createElement("span");
+        exc.className = "tag err";
+        exc.textContent = "excluded";
+        tags.appendChild(exc);
+      }
+      if (typeof j.expires_in_turns === "number") {
+        const exp = document.createElement("span");
+        exp.className = "tag";
+        exp.textContent = "ttl:" + j.expires_in_turns + "t";
+        tags.appendChild(exp);
+      }
+      head.appendChild(idEl);
+      head.appendChild(tags);
+
+      const reqDiv = document.createElement("div");
+      reqDiv.style.fontSize = "13px";
+      reqDiv.style.lineHeight = "1.4";
+      reqDiv.textContent = j.request_summary || j.request_raw || "";
+
+      card.appendChild(head);
+      card.appendChild(reqDiv);
+
+      const atts = Array.isArray(j.attempts) ? j.attempts : [];
+      if (atts.length > 0) {
+        const lastAtt = atts[atts.length - 1];
+        if (lastAtt && lastAtt.summary) {
+          const attDiv = document.createElement("div");
+          attDiv.className = "item-desc";
+          attDiv.textContent = "Attempt #" + atts.length + ": " + lastAtt.summary;
+          card.appendChild(attDiv);
+        }
+      }
+      if (j.include_reason) {
+        const rDiv = document.createElement("div");
+        rDiv.className = "hint";
+        rDiv.textContent = "Reason: " + j.include_reason;
+        card.appendChild(rDiv);
+      }
+
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "6px";
+      actions.style.flexWrap = "wrap";
+
+      const btnEdit = document.createElement("button");
+      btnEdit.className = "sm";
+      btnEdit.textContent = "Edit";
+      btnEdit.addEventListener("click", function () { openJournalModal(j); });
+      actions.appendChild(btnEdit);
+
+      const btnExc = document.createElement("button");
+      btnExc.className = "sm";
+      btnExc.textContent = (j.include === false) ? "Restore Default" : "Exclude";
+      btnExc.addEventListener("click", function () {
+        mutateJournal({
+          action: "edit",
+          id: j.id,
+          include: (j.include === false) ? "default" : false,
+        });
+      });
+      actions.appendChild(btnExc);
+
+      const btnDel = document.createElement("button");
+      btnDel.className = "sm danger";
+      btnDel.textContent = "Delete";
+      btnDel.addEventListener("click", function () {
+        mutateJournal({ action: "remove", id: j.id });
+      });
+      actions.appendChild(btnDel);
+
+      card.appendChild(actions);
+      els.journalList.appendChild(card);
+    });
+  }
+
+  function openJournalModal(entry) {
+    editingJournalId = entry ? entry.id : null;
+    els.jmTitle.textContent = entry ? ("Edit Journal Entry (" + entry.id + ")") : "New Journal Entry";
+    els.jmError.textContent = "";
+    els.jmError.classList.remove("open");
+    els.jmRequest.value = entry ? (entry.request_summary || entry.request_raw || "") : "";
+    const atts = (entry && Array.isArray(entry.attempts)) ? entry.attempts : [];
+    els.jmAttempt.value = (atts.length > 0 && atts[atts.length - 1].summary) ? atts[atts.length - 1].summary : "";
+    els.jmStatus.value = (entry && entry.status) ? entry.status : "completed";
+    els.jmInclude.value = (entry && entry.include === true) ? "true" : ((entry && entry.include === false) ? "false" : "default");
+    els.jmExpires.value = (entry && typeof entry.expires_in_turns === "number") ? String(entry.expires_in_turns) : "";
+    els.jmReason.value = (entry && entry.include_reason) ? entry.include_reason : "";
+    els.jmModal.classList.add("open");
+  }
+
+  async function mutateJournal(payload) {
+    const res = await apiFetch("/api/journal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ session_id: sessionId }, payload)),
+    });
+    if (res.ok && res.journal) {
+      stateJournal = res.journal;
+      renderJournal();
+    }
+    return res;
+  }
+
+  els.journalAdd.addEventListener("click", function () { openJournalModal(null); });
+  els.journalRefresh.addEventListener("click", async function () {
+    const res = await apiFetch("/api/journal?session_id=" + encodeURIComponent(sessionId));
+    if (res.ok && res.journal) {
+      stateJournal = res.journal;
+      renderJournal();
+    }
+  });
+  els.journalClear.addEventListener("click", function () {
+    if (window.confirm("Clear ALL journal entries in ~/.ss/journal.json?")) {
+      mutateJournal({ action: "clear" });
+    }
+  });
+  els.jmCancel.addEventListener("click", function () {
+    els.jmModal.classList.remove("open");
+  });
+  els.jmSave.addEventListener("click", async function () {
+    els.jmError.classList.remove("open");
+    const incVal = els.jmInclude.value;
+    const expRaw = els.jmExpires.value.trim();
+    const payload = {
+      action: editingJournalId ? "edit" : "add",
+      id: editingJournalId || undefined,
+      request_summary: els.jmRequest.value.trim(),
+      status: els.jmStatus.value,
+      include: (incVal === "true") ? true : ((incVal === "false") ? false : "default"),
+      expires_in_turns: (expRaw === "") ? false : Number(expRaw),
+      include_reason: els.jmReason.value.trim() || false,
+    };
+    const att = els.jmAttempt.value.trim();
+    if (att !== "") payload.attempt_summary = att;
+
+    try {
+      const res = await mutateJournal(payload);
+      if (!res.ok) {
+        els.jmError.textContent = res.error || "Failed saving entry";
+        els.jmError.classList.add("open");
+        return;
+      }
+      els.jmModal.classList.remove("open");
+    } catch (e) {
+      els.jmError.textContent = String(e);
+      els.jmError.classList.add("open");
+    }
+  });
+
+  /* ---------------- Transcript & SSE ---------------- */
+  function renderTranscriptHistory(lines) {
+    els.transcript.innerHTML = "";
+    activeAssistantEl = null;
+    activeAssistantText = "";
+    activeThinkEl = null;
+    activeThinkText = "";
+
+    (lines || []).forEach(function (line) {
+      if (line.startsWith("[user] ")) {
+        addMessage("user", line.slice(7), false);
+      } else if (line.startsWith("[assistant] ")) {
+        addMessage("assistant", line.slice(12), true);
+      } else if (line.startsWith("[thinking] ")) {
+        addCollapsibleLog("thinking", line.slice(11), "");
+      } else if (line.startsWith("[tokens] ")) {
+        addTokenSummary(line);
+      } else if (line.startsWith("[cmd] ")) {
+        addMessage("user", line.slice(6), false);
+      } else {
+        const preview = line.split("\n")[0].slice(0, 96);
+        const cls = line.startsWith("[error]") ? "err" : (line.startsWith("[tool]") ? "tool" : "");
+        addCollapsibleLog(preview, line, cls);
+      }
+    });
+  }
+
+  async function refreshState() {
+    const [st, sess] = await Promise.all([
+      apiFetch("/api/status?session_id=" + encodeURIComponent(sessionId)),
+      apiFetch("/api/session?session_id=" + encodeURIComponent(sessionId)),
+    ]);
+    els.pid.textContent = st.pid || "-";
+    els.model.textContent = sess.model || st.model || "-";
+    els.badge.textContent = sess.badge || st.badge || "tok:0";
+    els.statusLabel.textContent = st.busy ? "running" : "ready";
+    els.send.disabled = !!st.busy;
+    stateOs = st.os || "";
+
+    stateTools = sess.tool_states || st.tool_states || [];
+    statePackages = st.packages_catalog || st.packages || [];
+    stateJournal = sess.journal || [];
+
+    renderTools();
+    renderPackages();
+    renderJournal();
+    renderTranscriptHistory(sess.transcript || []);
+  }
+
+  function connectEvents() {
+    if (es) { es.close(); es = null; }
+    if (!token) {
+      els.authModal.classList.add("open");
+      return;
+    }
+    const url = "/events?token=" + encodeURIComponent(token) + "&session_id=" + encodeURIComponent(sessionId);
+    es = new EventSource(url);
+
+    es.onopen = function () {
+      els.dot.className = "dot live";
+      els.statusLabel.textContent = "ready";
+    };
+
+    es.onerror = function () {
+      els.dot.className = "dot err";
+      els.statusLabel.textContent = "reconnecting...";
+    };
+
+    es.addEventListener("state", function (ev) {
+      const d = JSON.parse(ev.data);
+      els.pid.textContent = d.pid || els.pid.textContent;
+      if (d.model) els.model.textContent = d.model;
+      if (d.badge) els.badge.textContent = d.badge;
+      els.send.disabled = !!d.busy;
+      els.statusLabel.textContent = d.busy ? "running" : "ready";
+    });
+
+    es.addEventListener("tools_updated", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (d.session_id && d.session_id !== sessionId) return;
+      if (Array.isArray(d.tools)) {
+        stateTools = d.tools;
+        renderTools();
+      }
+    });
+
+    es.addEventListener("packages_updated", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (Array.isArray(d.packages)) {
+        statePackages = d.packages;
+        renderPackages();
+      }
+      if (Array.isArray(d.tools)) {
+        stateTools = d.tools;
+        renderTools();
+      }
+    });
+
+    es.addEventListener("journal_updated", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (Array.isArray(d.journal)) {
+        stateJournal = d.journal;
+        renderJournal();
+      }
+    });
+
+    es.addEventListener("user", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (d.session_id && d.session_id !== sessionId) return;
+      activeAssistantEl = null;
+      activeAssistantText = "";
+      addMessage("user", d.text || "", false);
+      els.statusLabel.textContent = "running";
+      els.send.disabled = true;
+    });
+
+    es.addEventListener("reasoning_start", function () {
+      activeThinkText = "";
+      activeThinkEl = addCollapsibleLog("thinking (streaming...)", "", "");
+    });
+
+    es.addEventListener("reasoning", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (!activeThinkEl) activeThinkEl = addCollapsibleLog("thinking", "", "");
+      activeThinkText += (d.text || "");
+      activeThinkEl.textContent = activeThinkText;
+    });
+
+    es.addEventListener("reasoning_end", function () {
+      if (activeThinkEl && activeThinkEl.parentElement) {
+        const sum = activeThinkEl.parentElement.querySelector("summary");
+        if (sum) sum.textContent = "thinking";
+      }
+      activeThinkEl = null;
+    });
+
+    es.addEventListener("token", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (!activeAssistantEl) {
+        activeAssistantText = "";
+        activeAssistantEl = addMessage("assistant", "", true);
+      }
+      activeAssistantText += (d.text || "");
+      activeAssistantEl.innerHTML = renderMarkdown(activeAssistantText);
+      scrollBottom();
+    });
+
+    es.addEventListener("token_end", function () {
+      activeAssistantEl = null;
+      activeAssistantText = "";
+    });
+
+    es.addEventListener("log", function (ev) {
+      const d = JSON.parse(ev.data);
+      const txt = d.text || "";
+      const preview = txt.split("\n")[0].slice(0, 96) || (d.kind || "log");
+      const cls = d.kind === "error" ? "err" : (d.kind === "tool" ? "tool" : "");
+      addCollapsibleLog("[" + (d.kind || "info") + "] " + preview, txt, cls);
+    });
+
+    es.addEventListener("tokens", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (d.badge) els.badge.textContent = d.badge;
+      if (d.summary) addTokenSummary(d.summary);
+    });
+
+    es.addEventListener("done", function (ev) {
+      const d = JSON.parse(ev.data);
+      activeAssistantEl = null;
+      activeAssistantText = "";
+      if (d.model) els.model.textContent = d.model;
+      if (d.badge) els.badge.textContent = d.badge;
+      if (d.ok === false && d.error) {
+        addCollapsibleLog("[error] Turn failed", d.error, "err");
+      }
+      els.statusLabel.textContent = "ready";
+      els.send.disabled = false;
+      apiFetch("/api/journal?session_id=" + encodeURIComponent(sessionId)).then(function (jres) {
+        if (jres.ok && jres.journal) {
+          stateJournal = jres.journal;
+          renderJournal();
+        }
+      }).catch(function () {});
+    });
+  }
+
+  async function sendPrompt() {
+    const txt = els.prompt.value;
+    if (!txt.trim() || els.send.disabled) return;
+    els.prompt.value = "";
+    els.send.disabled = true;
+    try {
+      await apiFetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, prompt: txt }),
+      });
+    } catch (e) {
+      els.send.disabled = false;
+      addCollapsibleLog("[error] Request failed", String(e), "err");
+    }
+  }
+
+  els.send.addEventListener("click", sendPrompt);
+  els.prompt.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      sendPrompt();
+    }
+  });
+  els.saveTokenBtn.addEventListener("click", function () {
+    const val = els.tokenInput.value.trim();
+    if (!val) return;
+    token = val;
+    localStorage.setItem(TOKEN_KEY, token);
+    els.authModal.classList.remove("open");
+    boot();
+  });
+
+  async function boot() {
+    if (!token) {
+      els.authModal.classList.add("open");
+      return;
+    }
+    try {
+      await refreshState();
+      connectEvents();
+    } catch (e) {
+      els.statusLabel.textContent = String(e.message || e);
+      els.dot.className = "dot err";
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+﻿{
+  "name": "libyaml",
+  "description": "LibYAML 0.2.5 YAML 1.2 C parser and emitter",
+  "repo": "https://github.com/yaml/libyaml.git",
+  "default_version": "0.2.5",
+  "cflags": ["-I~/.ss/pkg/artifacts/windows/headers", "-DYAML_DECLARE_STATIC"],
+  "ldflags": ["-L~/.ss/pkg/artifacts/windows/libraries", "-lyaml"],
+  "install": {
+    "scripts": ["scripts/build_and_install.lua"]
+  }
+}

@@ -1,0 +1,14 @@
+﻿{
+  "name": "luajit",
+  "description": "LuaJIT 2.1 Just-In-Time compiler and C API headers/libraries",
+  "repo": "https://github.com/LuaJIT/LuaJIT.git",
+  "default_version": "2.1",
+  "cflags": ["-I~/.ss/pkg/artifacts/windows/headers"],
+  "ldflags": ["-L~/.ss/pkg/artifacts/windows/libraries", "-lluajit-5.1"],
+  "install": {
+    "scripts": [
+      "scripts/build_and_install.lua"
+    ]
+  }
+}
+
