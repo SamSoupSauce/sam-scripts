@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.16)
 project(ss C)
 
 set(CMAKE_C_STANDARD 11)
@@ -50,7 +50,6 @@ set(SS_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lua_ipc.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/net.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tb2_impl.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/argparse/argparse.c"
     "${SS_EMBED_HEADER}"
 )
 
@@ -66,7 +65,6 @@ target_include_directories(ss PRIVATE
     "${SS_GENERATED_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/argparse"
     "${SS_HEADERS_DIR}"
 )
 

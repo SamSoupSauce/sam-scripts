@@ -178,4 +178,8 @@ else
 end
 
 copy_file(join(argparse_dir, "argparse.h"), join(inc_dir, "argparse.h"))
+local root_argparse = join(root, "argparse")
+mkdir_p(root_argparse)
+copy_file(join(argparse_dir, "argparse.c"), join(root_argparse, "argparse.c"))
+copy_file(join(argparse_dir, "argparse.h"), join(root_argparse, "argparse.h"))
 print("Successfully built and staged static LuaJIT + libyaml + argparse into " .. lib_dir)

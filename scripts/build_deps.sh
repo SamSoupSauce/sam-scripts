@@ -71,6 +71,8 @@ CC_BIN="${CC:-cc}"
 "$CC_BIN" -O2 -fPIC -I"$ARGPARSE_DIR" -c "$ARGPARSE_DIR/argparse.c" -o "$ARGPARSE_DIR/argparse.o"
 ar rcs "$LIB_DIR/libargparse.a" "$ARGPARSE_DIR/argparse.o"
 cp -f "$ARGPARSE_DIR/argparse.h" "$INC_DIR/argparse.h"
+mkdir -p "$ROOT_DIR/argparse"
+cp -f "$ARGPARSE_DIR/argparse.c" "$ARGPARSE_DIR/argparse.h" "$ROOT_DIR/argparse/"
 
 echo "Staged static libraries in $LIB_DIR:"
 ls -la "$LIB_DIR"
