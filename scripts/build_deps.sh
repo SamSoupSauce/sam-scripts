@@ -60,5 +60,17 @@ fi
 cp -f "$YAML_LIB" "$LIB_DIR/libyaml.a"
 cp -f "$LIBYAML_DIR/include/yaml.h" "$INC_DIR/yaml.h"
 
+# --- 3. argparse (static libargparse.a) ---
+ARGPARSE_DIR="$SRC_DIR/argparse"
+if [ ! -d "$ARGPARSE_DIR/.git" ]; then
+  rm -rf "$ARGPARSE_DIR"
+  git clone --depth 1 https://github.com/cofyc/argparse.git "$ARGPARSE_DIR"
+fi
+
+CC_BIN="${CC:-cc}"
+"$CC_BIN" -O2 -fPIC -I"$ARGPARSE_DIR" -c "$ARGPARSE_DIR/argparse.c" -o "$ARGPARSE_DIR/argparse.o"
+ar rcs "$LIB_DIR/libargparse.a" "$ARGPARSE_DIR/argparse.o"
+cp -f "$ARGPARSE_DIR/argparse.h" "$INC_DIR/argparse.h"
+
 echo "Staged static libraries in $LIB_DIR:"
 ls -la "$LIB_DIR"

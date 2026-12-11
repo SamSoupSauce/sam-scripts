@@ -1,6 +1,6 @@
 -- scripts/build_deps.lua
--- Downloads LuaJIT and libyaml from GitHub, compiles static libraries, and
--- stages them into pkg/artifacts/<os>/{libraries,include} for CMake static linking.
+-- Downloads LuaJIT, libyaml, and argparse from GitHub, compiles static libraries,
+-- and stages them into pkg/artifacts/<os>/{libraries,include} for CMake static linking.
 
 local is_win = package.config:sub(1, 1) == "\\"
 
@@ -154,4 +154,28 @@ else
 end
 
 copy_file(join(libyaml_dir, "include", "yaml.h"), join(inc_dir, "yaml.h"))
-print("Successfully built and staged static LuaJIT + libyaml into " .. lib_dir)
+
+-- 3) Clone & build argparse statically
+local argparse_dir = join(src_dir, "argparse")
+if not exists(join(argparse_dir, "argparse.h")) then
+    rmdir_rf(argparse_dir)
+    run("git clone --depth 1 https://github.com/cofyc/argparse.git " .. quote(argparse_dir))
+end
+
+if is_win then
+    local obj_path = join(argparse_dir, "argparse.obj")
+    local lib_path = join(lib_dir, "argparse.lib")
+    run(string.format("cl /nologo /O2 /MD /I%s /c %s /Fo%s",
+        quote(argparse_dir), quote(join(argparse_dir, "argparse.c")), quote(obj_path)))
+    run(string.format("lib /nologo /OUT:%s %s", quote(lib_path), quote(obj_path)))
+else
+    local cc = os.getenv("CC") or "cc"
+    local obj_path = join(argparse_dir, "argparse.o")
+    local lib_path = join(lib_dir, "libargparse.a")
+    run(string.format("%s -O2 -fPIC -I%s -c %s -o %s",
+        cc, quote(argparse_dir), quote(join(argparse_dir, "argparse.c")), quote(obj_path)))
+    run(string.format("ar rcs %s %s", quote(lib_path), quote(obj_path)))
+end
+
+copy_file(join(argparse_dir, "argparse.h"), join(inc_dir, "argparse.h"))
+print("Successfully built and staged static LuaJIT + libyaml + argparse into " .. lib_dir)
