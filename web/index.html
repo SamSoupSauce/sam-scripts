@@ -240,6 +240,7 @@
           <input id="tool-filter" type="text" placeholder="Filter tools..." />
           <button id="btn-tools-all-on" class="sm" type="button">Enable All</button>
           <button id="btn-tools-all-off" class="sm danger" type="button">Disable All</button>
+          <button id="btn-tools-refresh" class="sm" type="button">Refresh</button>
         </div>
         <div id="tools-list"></div>
       </section>
@@ -630,10 +631,29 @@
       addCollapsibleLog("[error] Failed toggling tool", String(e), "err");
     }
   }
+  async function refreshTools() {
+    try {
+      const res = await apiFetch("/api/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, action: "refresh" }),
+      });
+      if (res.ok && res.tools) {
+        stateTools = res.tools;
+        renderTools();
+        const active = stateTools.filter(function (t) { return !!t.enabled; }).length;
+        addCollapsibleLog("[tools] Refreshed tools (" + active + "/" + stateTools.length + " active)", JSON.stringify(stateTools.map(function (t) { return (t.enabled ? "[on] " : "[off] ") + t.name; }), null, 2));
+      }
+    } catch (e) {
+      addCollapsibleLog("[error] Failed refreshing tools", String(e), "err");
+    }
+  }
 
   els.toolFilter.addEventListener("input", renderTools);
   els.toolsAllOn.addEventListener("click", function () { toggleTool("*", true); });
   els.toolsAllOff.addEventListener("click", function () { toggleTool("*", false); });
+  const toolsRefreshBtn = document.getElementById("btn-tools-refresh");
+  if (toolsRefreshBtn) toolsRefreshBtn.addEventListener("click", refreshTools);
 
   /* ---------------- Packages UI ---------------- */
   function renderPackages() {
@@ -1135,7 +1155,47 @@
 
   async function sendPrompt() {
     const txt = els.prompt.value;
-    if (!txt.trim() || els.send.disabled) return;
+    const trimmed = txt.trim();
+    if (!trimmed || els.send.disabled) return;
+    if (trimmed === "/tools" || trimmed.startsWith("/tools ")) {
+      els.prompt.value = "";
+      const parts = trimmed.split(/\s+/);
+      const sub = (parts[1] || "list").toLowerCase();
+      const target = parts.slice(2).join(" ");
+      if (sub === "refresh" || sub === "reload") {
+        await refreshTools();
+      } else if (sub === "load" || sub === "enable") {
+        if (!target) {
+          addCollapsibleLog("[tools] Usage: /tools load <name | path/to/tool.lua>", "", "err");
+        } else if (target.endsWith(".lua") || target.includes("/") || target.includes("\\")) {
+          const res = await apiFetch("/api/tools", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_id: sessionId, action: "load", path: target }),
+          });
+          if (res.ok && res.tools) {
+            stateTools = res.tools;
+            renderTools();
+            addCollapsibleLog("[tools] Loaded tool file: " + target, "", "info");
+          } else {
+            addCollapsibleLog("[error] " + (res.error || "Failed loading tool"), "", "err");
+          }
+        } else {
+          await toggleTool(target, true);
+          addCollapsibleLog("[tools] Loaded (enabled) tool: " + target, "", "info");
+        }
+      } else if (sub === "unload" || sub === "disable") {
+        if (!target) {
+          addCollapsibleLog("[tools] Usage: /tools unload <name>", "", "err");
+        } else {
+          await toggleTool(target, false);
+          addCollapsibleLog("[tools] Unloaded (disabled) tool: " + target, "", "info");
+        }
+      } else {
+        await refreshTools();
+      }
+      return;
+    }
     els.prompt.value = "";
     els.send.disabled = true;
     try {

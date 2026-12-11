@@ -1,4 +1,4 @@
-ï»¿local ffi      = require("ffi")
+local ffi      = require("ffi")
 local sys      = require("sys")
 local json     = require("json")
 local argparse = require("argparse")
@@ -719,6 +719,57 @@ local function discover_package_tools(ss_root, os_name)
             end
         end
     end
+    -- Scan standalone drop-in tools in ~/.ss/tools/*.lua and any extra loaded tool files
+    local function register_lua_tool_file(file_path)
+        local fn = loadfile(file_path)
+        if not fn then return nil, "compile error in " .. file_path end
+        local ok_f, mod = pcall(fn)
+        if not ok_f or type(mod) ~= "table" then return nil, "failed loading " .. file_path end
+        local dir = file_path:match("^(.*)[/\\][^/\\]+$") or ss_root
+        local entry = file_path:match("([^/\\]+)$") or file_path
+        local added = {}
+        local function add_one(spec_tbl)
+            local s = spec_tbl["function"] or spec_tbl
+            if type(s) == "table" and type(s.name) == "string" and s.name ~= "" then
+                register_tool({
+                    name        = s.name,
+                    description = s.description,
+                    parameters  = s.parameters,
+                    runtime     = spec_tbl.runtime or s.runtime or "luajit",
+                    entry       = spec_tbl.entry or s.entry or entry,
+                    cmd         = spec_tbl.cmd or s.cmd,
+                }, dir)
+                added[#added + 1] = s.name
+            end
+        end
+        if type(mod.spec) == "table" then
+            add_one(mod.spec)
+        elseif #mod > 0 then
+            for _, item in ipairs(mod) do
+                if type(item) == "table" then add_one(item) end
+            end
+        end
+        return added
+    end
+
+    local tools_dir = sys.join(ss_root, "tools")
+    if sys.is_dir(tools_dir) then
+        local t_entries = sys.listdir(tools_dir)
+        table.sort(t_entries, function(a, b) return a.name < b.name end)
+        for _, ent in ipairs(t_entries) do
+            if not ent.is_dir and ent.name:match("%.lua$") then
+                register_lua_tool_file(sys.join(tools_dir, ent.name))
+            end
+        end
+    end
+
+    if type(_G._SS_EXTRA_TOOL_FILES) == "table" then
+        for path, enabled_flag in pairs(_G._SS_EXTRA_TOOL_FILES) do
+            if enabled_flag and sys.is_file(path) then
+                register_lua_tool_file(path)
+            end
+        end
+    end
 
     return registry, schemas
 end
@@ -926,7 +977,7 @@ local function handle_agent_control(args, ctx)
 end
 
 ---------------------------------------------------------------------------
--- Protected Agent Docs (soul.md / instructions.md) â€” User-Requested Only
+-- Protected Agent Docs (soul.md / instructions.md) — User-Requested Only
 ---------------------------------------------------------------------------
 local function normalize_doc_path(path, ss_root)
     local p = tostring(path or "")
@@ -1721,7 +1772,7 @@ local function stream_completion(cfg, messages, tools, ss_root, net_state, ui)
             if ui and ui.on_log then ui.on_log("info", msg) else io.stderr:write(msg .. "\n") end
         elseif res.retryable and attempt < max_retries then
             local delay = res.retry_after and math.min(30, math.max(1, res.retry_after)) or math.pow(2, attempt)
-            local msg = string.format("[ss chat] %s â€” retrying in %ds (%d/%d)...",
+            local msg = string.format("[ss chat] %s — retrying in %ds (%d/%d)...",
                 res.error_msg, delay, attempt + 1, max_retries)
             if ui and ui.on_log then ui.on_log("error", msg) else io.stderr:write(msg .. "\n") end
             if coroutine.running() ~= nil and not net._sync_sleep then
@@ -2140,12 +2191,83 @@ local function handle_slash_command(line, cfg, messages, ss_root, target_os, ses
             ui.on_log("info", "(MEMORY.md is empty)")
         end
     elseif cmd == "tools" then
-        local _, schemas = discover_package_tools(ss_root, target_os)
-        local lines = { string.format("Active tools (%d):", #schemas) }
-        for _, s in ipairs(schemas) do
-            lines[#lines + 1] = string.format("  %-18s %s", s["function"].name, s["function"].description)
+        local disabled = session_state.disabled_tools or {}
+        session_state.disabled_tools = disabled
+        local sub, rest = arg:match("^(%S+)%s*(.*)$")
+        sub = (sub or "list"):lower()
+        rest = (rest or ""):match("^%s*(.-)%s*$")
+
+        if sub == "refresh" or sub == "reload" then
+            local _, schemas = discover_package_tools(ss_root, target_os)
+            local active = 0
+            for _, s in ipairs(schemas) do
+                if not disabled[s["function"].name] then active = active + 1 end
+            end
+            ui.on_log("info", string.format("Refreshed tools from disk: %d active / %d discovered.", active, #schemas))
+        elseif sub == "load" or sub == "enable" then
+            if rest == "" then
+                ui.on_log("error", "Usage: /tools load <tool_name | path/to/tool.lua>")
+            elseif rest:match("%.lua$") or rest:find("[/\\]") then
+                local full = rest
+                if not (full:match("^[A-Za-z]:[/\\]") or full:sub(1, 1) == "/" or full:sub(1, 1) == "\\") then
+                    full = sys.join(ss_root, rest)
+                end
+                if not sys.is_file(full) then
+                    ui.on_log("error", "Tool file not found: " .. full)
+                else
+                    _G._SS_EXTRA_TOOL_FILES = _G._SS_EXTRA_TOOL_FILES or {}
+                    _G._SS_EXTRA_TOOL_FILES[full] = true
+                    local fn = loadfile(full)
+                    local ok_f, mod = fn and pcall(fn) or false, nil
+                    local loaded_names = {}
+                    if ok_f and type(mod) == "table" then
+                        if type(mod.spec) == "table" then
+                            local s = mod.spec["function"] or mod.spec
+                            if s.name then disabled[s.name] = nil; loaded_names[#loaded_names + 1] = s.name end
+                        else
+                            for _, item in ipairs(mod) do
+                                local s = type(item) == "table" and (item["function"] or item) or nil
+                                if s and s.name then disabled[s.name] = nil; loaded_names[#loaded_names + 1] = s.name end
+                            end
+                        end
+                    end
+                    if #loaded_names > 0 then
+                        ui.on_log("info", "Loaded tool(s) from " .. full .. ": " .. table.concat(loaded_names, ", "))
+                    else
+                        ui.on_log("error", "Failed to parse tool spec from: " .. full)
+                    end
+                end
+            else
+                local registry = discover_package_tools(ss_root, target_os)
+                if not registry[rest] then
+                    ui.on_log("error", "Unknown tool '" .. rest .. "'. Run '/tools refresh' or pass a .lua path.")
+                else
+                    disabled[rest] = nil
+                    ui.on_log("info", "Loaded (enabled) tool: " .. rest)
+                end
+            end
+        elseif sub == "unload" or sub == "disable" then
+            if rest == "" then
+                ui.on_log("error", "Usage: /tools unload <tool_name>")
+            else
+                disabled[rest] = true
+                ui.on_log("info", "Unloaded (disabled) tool: " .. rest)
+            end
+        else
+            local registry, schemas = discover_package_tools(ss_root, target_os)
+            local active = 0
+            local lines = {}
+            for _, s in ipairs(schemas) do
+                local tname = s["function"].name
+                local is_on = not disabled[tname]
+                if is_on then active = active + 1 end
+                local rt = (registry[tname] and registry[tname].runtime) or "shell"
+                lines[#lines + 1] = string.format("  [%s] %-18s (%s) %s",
+                    is_on and "on " or "off", tname, rt, s["function"].description)
+            end
+            table.insert(lines, 1, string.format("Tools (%d active / %d total) — /tools [list|load <name|path>|unload <name>|refresh]:", active, #schemas))
+            ui.on_log("info", table.concat(lines, "\n"))
         end
-        ui.on_log("info", table.concat(lines, "\n"))
     elseif cmd == "skills" then
         local skills = load_skills(ss_root)
         if #skills == 0 then
@@ -2243,6 +2365,20 @@ function M.set_tools_state(sess, spec)
     local disabled = sess.session_state.disabled_tools
     if type(spec) ~= "table" then
         return false, "Invalid tool policy payload"
+    end
+    if spec.action == "refresh" then
+        return true, M.get_tools_info(sess)
+    elseif spec.action == "load" and type(spec.path) == "string" and spec.path ~= "" then
+        local full = spec.path
+        if not (full:match("^[A-Za-z]:[/\\]") or full:sub(1, 1) == "/" or full:sub(1, 1) == "\\") then
+            full = sys.join(sess.ss_root, full)
+        end
+        if not sys.is_file(full) then
+            return false, "Tool file not found: " .. full
+        end
+        _G._SS_EXTRA_TOOL_FILES = _G._SS_EXTRA_TOOL_FILES or {}
+        _G._SS_EXTRA_TOOL_FILES[full] = true
+        return true, M.get_tools_info(sess)
     end
     if type(spec.tools) == "table" then
         for name, enabled in pairs(spec.tools) do
@@ -2437,7 +2573,7 @@ function M.run(script_dir, argv)
             history_file = sys.join(ss_root, "history.txt"),
             tty_file = cfg.tui_tty_file,
             ss_root = ss_root,
-            welcome = string.format("Daemon PID %s | session=%s | %s â€” :edit :log :view :open or /help",
+            welcome = string.format("Daemon PID %s | session=%s | %s — :edit :log :view :open or /help",
                 tostring(client.daemon_pid or "?"), tostring(client.session_id), tostring(client.model)),
             get_transcript = function()
                 return client:get_transcript()
@@ -2455,7 +2591,7 @@ function M.run(script_dir, argv)
                         if badge and badge ~= "" then tui_state.token_text = badge end
                     end,
                     on_user = function(text)
-                        tui_state:set_tail("â€º " .. text, "info")
+                        tui_state:set_tail("› " .. text, "info")
                     end,
                     on_done = function()
                         tui_state.model = client.model or tui_state.model
@@ -2503,7 +2639,7 @@ function M.run(script_dir, argv)
 
     -- Fallback piped/non-TTY line REPL (still routes exclusively through daemon)
     local cli_ui = make_cli_ui()
-    io.write(string.format("ss chat (%s @ %s, daemon pid=%s, session=%s) â€” type /help or 'exit' to quit\n",
+    io.write(string.format("ss chat (%s @ %s, daemon pid=%s, session=%s) — type /help or 'exit' to quit\n",
         tostring(client.model), tostring(client.base_url), tostring(client.daemon_pid or "?"), tostring(client.session_id)))
     while true do
         io.write("\n> ")

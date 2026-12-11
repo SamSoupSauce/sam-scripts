@@ -21,7 +21,7 @@ M.COMMANDS = {
     { name = "/clear",   args = "",       desc = "Clear conversation context" },
     { name = "/journal", args = "",       desc = "Show recent ~/.ss/journal.json entries" },
     { name = "/memory",  args = "",       desc = "Show ~/.ss/MEMORY.md contents" },
-    { name = "/tools",   args = "",       desc = "List active daemon tools" },
+    { name = "/tools",   args = "[list|load|unload|refresh]",       desc = "Manage & reload daemon tools" },
     { name = "/skills",  args = "",       desc = "List available skills" },
     { name = "/exit",    args = "",       desc = "Exit frontend (daemon keeps running)" },
     { name = "/quit",    args = "",       desc = "Exit frontend (daemon keeps running)" },
@@ -134,6 +134,9 @@ function M.new(opts)
         token_text     = opts.token_text or "",
         tail_text      = opts.welcome or "",
         tail_kind      = "info",
+        log_entries    = (opts.welcome and opts.welcome ~= "") and { { text = opts.welcome, kind = "info" } } or {},
+        scroll_offset  = 0,
+        streaming_open = false,
         commands       = opts.commands or M.COMMANDS,
         history        = {},
         history_file   = opts.history_file,
@@ -196,14 +199,48 @@ function State:save_history()
     f:close()
 end
 
+function State:push_log(text, kind)
+    local s = tostring(text or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+    if s == "" then return end
+    self.streaming_open = false
+    self.log_entries[#self.log_entries + 1] = { text = s, kind = kind or "info" }
+    while #self.log_entries > 400 do
+        table.remove(self.log_entries, 1)
+    end
+    self.scroll_offset = 0
+end
+
 function State:set_tail(text, kind)
-    self.tail_text = flatten_single_line(text)
+    local raw = tostring(text or "")
+    self.tail_text = flatten_single_line(raw)
     if kind then self.tail_kind = kind end
+    if raw:match("%S") then
+        self:push_log(raw, kind or self.tail_kind)
+    end
 end
 
 function State:append_tail(chunk, kind)
-    local add = tostring(chunk or ""):gsub("[\r\n]+", " ")
-    if add == "" then return end
+    local raw = tostring(chunk or "")
+    if raw == "" then return end
+    local add = raw:gsub("[\r\n]+", " ")
+    local combined = (self.tail_text or "") .. add
+    local chars = split_utf8(combined)
+    if #chars > 240 then
+        combined = slice_chars(chars, #chars - 239, #chars)
+    end
+    self.tail_text = combined
+    if kind then self.tail_kind = kind end
+
+    local norm = raw:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if not self.streaming_open or #self.log_entries == 0 then
+        self.log_entries[#self.log_entries + 1] = { text = norm, kind = kind or "text" }
+        self.streaming_open = true
+    else
+        local last = self.log_entries[#self.log_entries]
+        last.text = last.text .. norm
+    end
+    self.scroll_offset = 0
+end
     local combined = (self.tail_text or "") .. add
     local chars = split_utf8(combined)
     if #chars > 240 then
@@ -540,10 +577,69 @@ function State:render()
 
     local p = self.pal
     tb.clear(p.fg_text, p.bg_main)
-
     local hud_y    = h - 3
     local input_y  = h - 2
     local footer_y = h - 1
+
+    -- 0) Main Scrollable Viewport (rows 0 .. hud_y - 1)
+    if hud_y > 0 and self.log_entries and #self.log_entries > 0 then
+        local wrapped = {}
+        local wrap_w = math.max(10, w - 2)
+        for _, entry in ipairs(self.log_entries) do
+            local fg = p.fg_text
+            if entry.kind == "tool" then fg = p.fg_tool
+            elseif entry.kind == "error" then fg = p.fg_err
+            elseif entry.kind == "info" then fg = p.fg_ok
+            end
+            local raw_text = tostring(entry.text or "")
+            local pos = 1
+            local len = #raw_text
+            while pos <= len do
+                local nl = raw_text:find("\n", pos, true)
+                local line_str
+                if nl then
+                    line_str = raw_text:sub(pos, nl - 1)
+                    pos = nl + 1
+                else
+                    line_str = raw_text:sub(pos)
+                    pos = len + 1
+                end
+                local lchars = split_utf8(line_str)
+                if #lchars == 0 then
+                    wrapped[#wrapped + 1] = { text = "", fg = fg }
+                else
+                    local idx = 1
+                    while idx <= #lchars do
+                        wrapped[#wrapped + 1] = {
+                            text = slice_chars(lchars, idx, idx + wrap_w - 1),
+                            fg   = fg,
+                        }
+                        idx = idx + wrap_w
+                    end
+                end
+            end
+            if nl == len then
+                wrapped[#wrapped + 1] = { text = "", fg = fg }
+            end
+        end
+
+        local total = #wrapped
+        local max_scroll = math.max(0, total - hud_y)
+        if self.scroll_offset > max_scroll then self.scroll_offset = max_scroll end
+        if self.scroll_offset < 0 then self.scroll_offset = 0 end
+
+        local end_idx = total - self.scroll_offset
+        local start_idx = math.max(1, end_idx - hud_y + 1)
+        local row = 0
+        for i = start_idx, end_idx do
+            if row >= hud_y then break end
+            local item = wrapped[i]
+            if item.text ~= "" then
+                tb.print(1, row, item.fg, p.bg_main, item.text)
+            end
+            row = row + 1
+        end
+    end
 
     -- 1) Single-line Status / Token HUD + Live Streaming Tail (row h - 3)
     fill_rect(0, hud_y, w, 1, " ", p.fg_text, p.bg_bar)
@@ -726,7 +822,14 @@ function State:handle_event(ev)
         if k == 0x0e then self:history_down() else self:history_up() end
         return nil
     end
-
+    if tb.KEY_PGUP and k == tb.KEY_PGUP then
+        self.scroll_offset = (self.scroll_offset or 0) + math.max(1, tb.height() - 5)
+        return nil
+    end
+    if tb.KEY_PGDN and k == tb.KEY_PGDN then
+        self.scroll_offset = math.max(0, (self.scroll_offset or 0) - math.max(1, tb.height() - 5))
+        return nil
+    end
     if k == tb.KEY_ARROW_UP then
         self:history_up()
         return nil
