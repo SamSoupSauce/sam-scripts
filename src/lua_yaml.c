@@ -4,6 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
+#ifndef INFINITY
+#define INFINITY (1e300 * 1e300)
+#endif
+#ifndef NAN
+#define NAN (INFINITY - INFINITY)
+#endif
 #include <errno.h>
 
 /* -------------------------------------------------------------------------
@@ -68,15 +75,15 @@ static void push_yaml_scalar(lua_State *L, yaml_node_t *node) {
         /* Floating point (.inf, -.inf, .nan, standard float) */
         if ((len == 4 && (strcmp(val, ".inf") == 0 || strcmp(val, ".Inf") == 0 || strcmp(val, ".INF") == 0)) ||
             (len == 5 && (strcmp(val, "+.inf") == 0 || strcmp(val, "+.Inf") == 0 || strcmp(val, "+.INF") == 0))) {
-            lua_pushnumber(L, 1.0 / 0.0);
+            lua_pushnumber(L, (lua_Number)INFINITY);
             return;
         }
         if (len == 5 && (strcmp(val, "-.inf") == 0 || strcmp(val, "-.Inf") == 0 || strcmp(val, "-.INF") == 0)) {
-            lua_pushnumber(L, -1.0 / 0.0);
+            lua_pushnumber(L, (lua_Number)(-INFINITY));
             return;
         }
         if (len == 4 && (strcmp(val, ".nan") == 0 || strcmp(val, ".NaN") == 0 || strcmp(val, ".NAN") == 0)) {
-            lua_pushnumber(L, 0.0 / 0.0);
+            lua_pushnumber(L, (lua_Number)NAN);
             return;
         }
 
