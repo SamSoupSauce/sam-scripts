@@ -1,6 +1,8 @@
 # Build outputs and intermediate artifacts
 build/
 *.o
+*.so
+*.so.*
 *.obj
 *.d
 *.pdb
@@ -36,5 +38,9 @@ daemon.log
 *.so
 *.out
 
+# Pkg Files
 pkg/installed/*
 pkg/artifacts/*
+
+# Binaries
+bin/*
