@@ -69,6 +69,8 @@ else
         char* getcwd(char* buf, size_t size);
         int chdir(const char* path);
         unsigned int sleep(unsigned int seconds);
+	char* realpath(const char* path, char* resolved_path);
+	void free(void* ptr);
     ]]
 end
 
