@@ -48,6 +48,13 @@ local function daemon_paths(ss_root)
            sys.join(ss_root, "daemon.token")
 end
 
+local function remove_daemon_state_files(ss_root)
+    local pid_path, meta_path, token_path = daemon_paths(ss_root)
+    os.remove(pid_path)
+    os.remove(meta_path)
+    os.remove(token_path)
+end
+
 function M.read_token(ss_root)
     local _, _, token_path = daemon_paths(ss_root)
     local raw = read_file(token_path)
@@ -78,13 +85,40 @@ function M.read_meta(ss_root)
     return meta
 end
 
-local function cleanup_stale_files(ss_root)
+local function cleanup_stale_files(ss_root, force)
     local pid_path, meta_path, token_path = daemon_paths(ss_root)
+    if force then
+        os.remove(pid_path)
+        os.remove(meta_path)
+        os.remove(token_path)
+        return
+    end
     local meta = M.read_meta(ss_root)
     if not meta then
         os.remove(pid_path)
         os.remove(meta_path)
         os.remove(token_path)
+        return
+    end
+    -- Double-check live reachability & token presence so a zombie/hung PID doesn't block start
+    local conn = M.try_connect(ss_root, 250)
+    if not conn then
+        os.remove(pid_path)
+        os.remove(meta_path)
+        os.remove(token_path)
+    end
+end
+
+local function force_kill_pid(pid)
+    if not pid or pid <= 0 then return end
+    if type(ipc.kill_pid) == "function" then
+        pcall(ipc.kill_pid, pid)
+        return
+    end
+    if sys.is_windows then
+        os.execute(string.format('taskkill /PID %d /F >nul 2>&1', pid))
+    else
+        os.execute(string.format('kill -TERM %d >/dev/null 2>&1 || kill -KILL %d >/dev/null 2>&1', pid, pid))
     end
 end
 
@@ -122,17 +156,13 @@ function M.ensure_running(ss_root, opts)
         return conn, st
     end
 
-    cleanup_stale_files(ss_root)
+    -- Double-check and clear any stale .pid, .json, or .token before starting
+    cleanup_stale_files(ss_root, true)
 
-    local pid_path = daemon_paths(ss_root)
-    local spawned = false
-    if not read_file(pid_path) then
-        local exe = opts.exe_path or ipc.exe_path()
-        assert(exe and exe ~= "", "Unable to determine ss executable path to spawn daemon")
-        local ok_sp, sp_err = ipc.spawn_daemon(exe, { "--daemon" })
-        assert(ok_sp, "Failed to spawn ss daemon: " .. tostring(sp_err))
-        spawned = true
-    end
+    local exe = opts.exe_path or ipc.exe_path()
+    assert(exe and exe ~= "", "Unable to determine ss executable path to spawn daemon")
+    local ok_sp, sp_err = ipc.spawn_daemon(exe, { "--daemon" })
+    assert(ok_sp, "Failed to spawn ss daemon: " .. tostring(sp_err))
 
     local delays = { 20, 30, 50, 80, 100, 150, 200, 250, 300, 400, 500, 600, 800, 1000 }
     for _, ms in ipairs(delays) do
@@ -143,15 +173,13 @@ function M.ensure_running(ss_root, opts)
         end
     end
 
-    if not spawned then
-        local exe = opts.exe_path or ipc.exe_path()
-        assert(exe and exe ~= "", "Unable to determine ss executable path")
-        assert(ipc.spawn_daemon(exe, { "--daemon" }))
-        for _, ms in ipairs({ 40, 80, 150, 300, 500, 800 }) do
-            ipc.sleep_ms(ms)
-            conn, st = M.try_connect(ss_root, 300)
-            if conn then return conn, st end
-        end
+    -- Retry once if initial spawn never came up cleanly
+    cleanup_stale_files(ss_root, true)
+    assert(ipc.spawn_daemon(exe, { "--daemon" }))
+    for _, ms in ipairs({ 40, 80, 150, 300, 500, 800 }) do
+        ipc.sleep_ms(ms)
+        conn, st = M.try_connect(ss_root, 300)
+        if conn then return conn, st end
     end
 
     error("Timed out waiting for ss daemon HTTP server on 127.0.0.1")
@@ -535,6 +563,8 @@ function M.serve(script_dir)
         return
     end
 
+    remove_daemon_state_files(ss_root)
+
     local chat = require("chat")
     local cfg = chat.load_config(ss_root, {})
     local port_req = tonumber(sys.getenv("SS_DAEMON_PORT")) or tonumber(cfg.daemon_port) or 7742
@@ -572,10 +602,8 @@ function M.serve(script_dir)
 
     net.close(listen_fd)
     local cur_pid_raw = read_file(pid_path)
-    if cur_pid_raw and tonumber(cur_pid_raw:match("(%d+)")) == my_pid then
-        os.remove(pid_path)
-        os.remove(meta_path)
-        os.remove(token_path)
+    if not cur_pid_raw or tonumber(cur_pid_raw:match("(%d+)")) == my_pid then
+        remove_daemon_state_files(ss_root)
     end
     if not ok_loop then
         error(err_loop)
@@ -888,6 +916,7 @@ function M.cli(script_dir, raw_args)
     if action == "status" then
         local conn, st = M.try_connect(ss_root, 400)
         if not conn or not st then
+            cleanup_stale_files(ss_root, false)
             print("[ss daemon] not running")
             return
         end
@@ -906,22 +935,34 @@ function M.cli(script_dir, raw_args)
         return
 
     elseif action == "stop" then
+        local meta = M.read_meta(ss_root)
         local conn = M.try_connect(ss_root, 400)
-        if not conn then
-            cleanup_stale_files(ss_root)
-            print("[ss daemon] not running")
-            return
+        local pid = (conn and conn.pid) or (meta and meta.pid) or nil
+
+        if conn then
+            pcall(client_http_json, conn, "POST", "/api/shutdown", {}, 1500)
         end
-        local pid = conn.pid
-        client_http_json(conn, "POST", "/api/shutdown", {}, 1500)
+
         if pid then
             for _ = 1, 25 do
                 if not ipc.is_pid_alive(pid) then break end
                 ipc.sleep_ms(100)
             end
+            if ipc.is_pid_alive(pid) then
+                force_kill_pid(pid)
+                for _ = 1, 10 do
+                    if not ipc.is_pid_alive(pid) then break end
+                    ipc.sleep_ms(100)
+                end
+            end
         end
-        cleanup_stale_files(ss_root)
-        print(string.format("[ss daemon] stopped (pid=%s)", tostring(pid or "?")))
+
+        cleanup_stale_files(ss_root, true)
+        if not pid and not conn then
+            print("[ss daemon] not running")
+        else
+            print(string.format("[ss daemon] stopped (pid=%s)", tostring(pid or "?")))
+        end
         return
 
     elseif action == "restart" then

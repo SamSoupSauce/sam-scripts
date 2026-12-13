@@ -25,22 +25,61 @@ endif()
 set(SS_ARTIFACTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pkg/artifacts/${SS_OS}")
 set(SS_HEADERS_DIR   "${SS_ARTIFACTS_DIR}/headers")
 set(SS_LIBS_DIR      "${SS_ARTIFACTS_DIR}/libraries")
+set(SS_DL_CACHE_DIR  "${CMAKE_CURRENT_BINARY_DIR}/_deps_downloads")
+
+# Pinned release versions & source archive URLs (override via cache/env if needed)
+set(SS_LUAJIT_VERSION "v2.1.1741730670" CACHE STRING "Pinned LuaJIT release tag")
+set(SS_LUAJIT_URL
+    "https://github.com/LuaJIT/LuaJIT/archive/refs/tags/${SS_LUAJIT_VERSION}.tar.gz"
+    CACHE STRING "Pinned LuaJIT source tar.gz URL"
+)
+set(SS_LIBYAML_VERSION "0.2.5" CACHE STRING "Pinned libyaml release version")
+set(SS_LIBYAML_URL
+    "https://github.com/yaml/libyaml/releases/download/${SS_LIBYAML_VERSION}/yaml-${SS_LIBYAML_VERSION}.tar.gz"
+    CACHE STRING "Pinned libyaml source tar.gz URL"
+)
+set(SS_ARGPARSE_VERSION "1.1.0" CACHE STRING "Pinned argparse release version")
+set(SS_ARGPARSE_URL
+    "https://github.com/mpeterv/argparse/archive/refs/tags/${SS_ARGPARSE_VERSION}.tar.gz"
+    CACHE STRING "Pinned argparse source tar.gz URL"
+)
 
 file(GLOB SS_STATIC_LIBS "${SS_LIBS_DIR}/*.a" "${SS_LIBS_DIR}/*.lib")
 if(NOT SS_STATIC_LIBS)
-    message(STATUS "Static dependencies not found in ${SS_LIBS_DIR}; building LuaJIT, libyaml, and argparse...")
+    message(STATUS "Static dependencies not found in ${SS_LIBS_DIR}; downloading and building LuaJIT, libyaml, and argparse...")
+    file(MAKE_DIRECTORY "${SS_DL_CACHE_DIR}")
+
+    # Expose pinned URLs/versions to build_deps.sh and build_deps.lua
+    set(ENV{SS_USE_CURL} "1")
+    set(ENV{SS_DL_CACHE_DIR} "${SS_DL_CACHE_DIR}")
+    set(ENV{SS_LUAJIT_VERSION} "${SS_LUAJIT_VERSION}")
+    set(ENV{SS_LUAJIT_URL} "${SS_LUAJIT_URL}")
+    set(ENV{SS_LIBYAML_VERSION} "${SS_LIBYAML_VERSION}")
+    set(ENV{SS_LIBYAML_URL} "${SS_LIBYAML_URL}")
+    set(ENV{SS_ARGPARSE_VERSION} "${SS_ARGPARSE_VERSION}")
+    set(ENV{SS_ARGPARSE_URL} "${SS_ARGPARSE_URL}")
+
     if(WIN32)
         find_program(SS_LUA_BIN NAMES luajit lua PATHS "${CMAKE_CURRENT_SOURCE_DIR}")
         if(NOT SS_LUA_BIN)
             set(SS_LJ_BOOTSTRAP "${CMAKE_CURRENT_SOURCE_DIR}/pkg/src/windows/LuaJIT")
+            set(SS_LJ_TARBALL "${SS_DL_CACHE_DIR}/luajit-${SS_LUAJIT_VERSION}.tar.gz")
             if(NOT EXISTS "${SS_LJ_BOOTSTRAP}/src/luajit.exe")
                 file(REMOVE_RECURSE "${SS_LJ_BOOTSTRAP}")
+                file(MAKE_DIRECTORY "${SS_LJ_BOOTSTRAP}")
                 execute_process(
-                    COMMAND git clone --depth 1 https://github.com/LuaJIT/LuaJIT.git "${SS_LJ_BOOTSTRAP}"
-                    RESULT_VARIABLE _git_rc
+                    COMMAND curl -fsSL --retry 3 --retry-delay 2 "${SS_LUAJIT_URL}" -o "${SS_LJ_TARBALL}"
+                    RESULT_VARIABLE _dl_rc
                 )
-                if(NOT _git_rc EQUAL 0)
-                    message(FATAL_ERROR "Failed to clone LuaJIT for bootstrap.")
+                if(NOT _dl_rc EQUAL 0)
+                    message(FATAL_ERROR "Failed to download LuaJIT archive with curl (exit ${_dl_rc}).")
+                endif()
+                execute_process(
+                    COMMAND tar -xzf "${SS_LJ_TARBALL}" -C "${SS_LJ_BOOTSTRAP}" --strip-components=1
+                    RESULT_VARIABLE _unt_rc
+                )
+                if(NOT _unt_rc EQUAL 0)
+                    message(FATAL_ERROR "Failed to extract LuaJIT archive (exit ${_unt_rc}).")
                 endif()
                 execute_process(
                     COMMAND cmd /c msvcbuild.bat static

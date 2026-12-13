@@ -1,6 +1,7 @@
 -- scripts/build_deps.lua
--- Downloads LuaJIT, libyaml, and argparse from GitHub, compiles static libraries,
--- and stages them into pkg/artifacts/<os>/{libraries,include} for CMake static linking.
+-- Downloads pinned LuaJIT, libyaml, and argparse release tar.gz archives via curl,
+-- compiles static libraries, and stages them into pkg/artifacts/<os>/{libraries,headers}
+-- for CMake static linking.
 
 local is_win = package.config:sub(1, 1) == "\\"
 
@@ -82,23 +83,53 @@ local function resolve_root()
     return "."
 end
 
+local function env_or(name, default)
+    local v = os.getenv(name)
+    if v and v ~= "" then return v end
+    return default
+end
+
+local function download_and_extract_tar_gz(url, tarball_path, dest_dir, marker_file)
+    if exists(marker_file) then
+        return
+    end
+    rmdir_rf(dest_dir)
+    mkdir_p(dest_dir)
+    run(string.format("curl -fsSL --retry 3 --retry-delay 2 %s -o %s", quote(url), quote(tarball_path)))
+    run(string.format("tar -xzf %s -C %s --strip-components=1", quote(tarball_path), quote(dest_dir)))
+    assert(exists(marker_file), "Expected extracted marker file missing: " .. marker_file)
+end
+
 local root    = resolve_root()
 local os_name = detect_os()
 local src_dir = join(root, "pkg", "src", os_name)
+local dl_dir  = env_or("SS_DL_CACHE_DIR", join(root, "pkg", "src", os_name, "_downloads"))
 local art_dir = join(root, "pkg", "artifacts", os_name)
 local inc_dir = join(art_dir, "headers")
 local lib_dir = join(art_dir, "libraries")
 
 mkdir_p(src_dir)
+mkdir_p(dl_dir)
 mkdir_p(inc_dir)
 mkdir_p(lib_dir)
 
--- 1) Clone & build LuaJIT statically
+-- Pinned release URLs (override via environment variables if desired)
+local luajit_ver   = env_or("SS_LUAJIT_VERSION", "v2.1.1741730670")
+local luajit_url   = env_or("SS_LUAJIT_URL",
+    string.format("https://github.com/LuaJIT/LuaJIT/archive/refs/tags/%s.tar.gz", luajit_ver))
+
+local libyaml_ver  = env_or("SS_LIBYAML_VERSION", "0.2.5")
+local libyaml_url  = env_or("SS_LIBYAML_URL",
+    string.format("https://github.com/yaml/libyaml/releases/download/%s/yaml-%s.tar.gz", libyaml_ver, libyaml_ver))
+
+local argparse_ver = env_or("SS_ARGPARSE_VERSION", "1.1.0")
+local argparse_url = env_or("SS_ARGPARSE_URL",
+    string.format("https://github.com/mpeterv/argparse/archive/refs/tags/%s.tar.gz", argparse_ver))
+
+-- 1) Download & build LuaJIT statically
 local luajit_dir = join(src_dir, "LuaJIT")
-if not exists(join(luajit_dir, "src", "luajit.h")) then
-    rmdir_rf(luajit_dir)
-    run("git clone --depth 1 https://github.com/LuaJIT/LuaJIT.git " .. quote(luajit_dir))
-end
+local luajit_tar = join(dl_dir, string.format("luajit-%s.tar.gz", luajit_ver))
+download_and_extract_tar_gz(luajit_url, luajit_tar, luajit_dir, join(luajit_dir, "src", "luajit.h"))
 
 local lj_src = join(luajit_dir, "src")
 if is_win then
@@ -114,12 +145,10 @@ for _, h in ipairs({ "lua.h", "lualib.h", "lauxlib.h", "luaconf.h", "luajit.h" }
     copy_file(join(lj_src, h), join(inc_dir, h))
 end
 
--- 2) Clone & build libyaml statically
+-- 2) Download & build libyaml statically
 local libyaml_dir = join(src_dir, "libyaml")
-if not exists(join(libyaml_dir, "CMakeLists.txt")) then
-    rmdir_rf(libyaml_dir)
-    run("git clone --depth 1 https://github.com/yaml/libyaml.git " .. quote(libyaml_dir))
-end
+local libyaml_tar = join(dl_dir, string.format("yaml-%s.tar.gz", libyaml_ver))
+download_and_extract_tar_gz(libyaml_url, libyaml_tar, libyaml_dir, join(libyaml_dir, "CMakeLists.txt"))
 
 local yaml_build = join(libyaml_dir, "build")
 run(string.format(
@@ -155,12 +184,10 @@ end
 
 copy_file(join(libyaml_dir, "include", "yaml.h"), join(inc_dir, "yaml.h"))
 
--- 3) Clone & build argparse statically
+-- 3) Download & build argparse statically
 local argparse_dir = join(src_dir, "argparse")
-if not exists(join(argparse_dir, "argparse.h")) then
-    rmdir_rf(argparse_dir)
-    run("git clone --depth 1 https://github.com/cofyc/argparse.git " .. quote(argparse_dir))
-end
+local argparse_tar = join(dl_dir, string.format("argparse-%s.tar.gz", argparse_ver))
+download_and_extract_tar_gz(argparse_url, argparse_tar, argparse_dir, join(argparse_dir, "argparse.h"))
 
 if is_win then
     local obj_path = join(argparse_dir, "argparse.obj")
