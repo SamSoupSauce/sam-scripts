@@ -16,20 +16,38 @@ jobs:
             c_compiler: cl
             artifact_name: ss-windows-x64
             bin_path: build/Release/ss.exe
-          - os: ubuntu-latest
+
+          - os: ubuntu-24.04
             target: linux
             c_compiler: gcc
             artifact_name: ss-linux-x64
             bin_path: build/ss
+
+          - os: ubuntu-24.04
+            target: linux
+            c_compiler: gcc
+            container: debian:bookworm-slim
+            artifact_name: ss-linux-debian12-x64
+            bin_path: build/ss
+
           - os: macos-latest
             target: macos
             c_compiler: clang
             artifact_name: ss-macos-arm64
             bin_path: build/ss
 
+    container: ${{ matrix.container || '' }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Debian 12 Bookworm build tools
+        if: matrix.container == 'debian:bookworm-slim'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake ca-certificates
 
       - name: Configure CMake
         run: >
