@@ -139,11 +139,13 @@ set(SS_AP_BUILD "${SS_LIBS_DIR}/argparse-build")
 if(WIN32)
     set(SS_AP_OBJ "${SS_AP_BUILD}/argparse.obj")
     set(SS_AP_LIB "${SS_STAGE_LIB_DIR}/argparse.lib")
+    file(TO_NATIVE_PATH "${SS_AP_OBJ}" SS_AP_OBJ_NATIVE)
+    file(TO_NATIVE_PATH "${SS_AP_LIB}" SS_AP_LIB_NATIVE)
     add_custom_command(
         OUTPUT "${SS_AP_LIB}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SS_AP_BUILD}" "${SS_STAGE_LIB_DIR}"
-        COMMAND cl /nologo /O2 /MD /I. /c argparse.c /Fo"${SS_AP_OBJ}"
-        COMMAND lib /nologo /OUT:"${SS_AP_LIB}" "${SS_AP_OBJ}"
+        COMMAND ${CMAKE_C_COMPILER} /nologo /O2 /MD /I. /c argparse.c /Fo${SS_AP_OBJ_NATIVE}
+        COMMAND lib /nologo /OUT:${SS_AP_LIB_NATIVE} ${SS_AP_OBJ_NATIVE}
         WORKING_DIRECTORY "${SS_ARGPARSE_DIR}"
         COMMENT "Building static argparse library"
         VERBATIM
