@@ -1,0 +1,19 @@
+{
+  "name": "luajit",
+  "version": "2.1",
+  "os": ["linux", "macos", "windows"],
+  "path": "libraries/LuaJIT-2.1",
+  "binary": {
+    "dir": "src",
+    "files": ["luajit"],
+    "install_dir": "bin"
+  },
+  "languages": [
+    {
+      "language": "c",
+      "include": ["src"],
+      "shared": [],
+      "static": ["src/libluajit.a"]
+    }
+  ]
+}

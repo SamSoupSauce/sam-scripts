@@ -1,0 +1,11 @@
+{
+  "name": "core-tools",
+  "version": "0.1.0",
+  "os": ["linux", "macos", "windows"],
+  "languages": [
+    {
+      "language": "lua",
+      "files": ["ext/core_tools.lua"]
+    }
+  ]
+}

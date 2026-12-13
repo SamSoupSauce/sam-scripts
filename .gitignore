@@ -35,3 +35,6 @@ daemon.log
 *.dll
 *.so
 *.out
+
+pkg/installed/*
+pkg/artifacts/*

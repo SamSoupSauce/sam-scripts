@@ -1,0 +1,14 @@
+{
+  "name": "libyaml",
+  "version": "0.2.7",
+  "os": ["linux", "macos", "windows"],
+  "path": "../../libraries/yaml-0.2.7",
+  "languages": [
+    {
+      "language": "c",
+      "include": x27[include]x27,
+      "shared": x27[]x27,
+      "static": x27[]x27
+    }
+  ]
+}

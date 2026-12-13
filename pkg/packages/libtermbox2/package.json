@@ -1,0 +1,14 @@
+{
+  "name": "libtermbox2",
+  "version": "2.4.0",
+  "os": ["linux", "macos", "windows"],
+  "path": "../../libraries/termbox2.h",
+  "languages": [
+    {
+      "language": "c",
+      "include": x27[.]x27,
+      "shared": x27[]x27,
+      "static": x27[]x27
+    }
+  ]
+}

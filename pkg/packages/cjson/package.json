@@ -1,0 +1,24 @@
+{
+  "name": "cjson",
+  "version": "1.7.19",
+  "os": ["linux", "macos", "windows"],
+  "path": "../../libraries/cJSON-1.7.19",
+  "languages": [
+    {
+      "language": "c",
+      "include": ["."],
+      "shared": [
+        "libcjson.so",
+        "libcjson.so.1",
+        "libcjson.so.1.7.19",
+        "libcjson_utils.so",
+        "libcjson_utils.so.1",
+        "libcjson_utils.so.1.7.19"
+      ],
+      "static": [
+        "libcjson.a",
+        "libcjson_utils.a"
+      ]
+    }
+  ]
+}

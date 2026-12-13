@@ -21,6 +21,8 @@
 #include <lauxlib.h>
 #include "ss_embed.h"
 
+#define SS_PATH_MAX 4096
+
 static int path_exists(const char *path) {
 #ifdef _WIN32
     DWORD attr = GetFileAttributesA(path);
@@ -45,34 +47,34 @@ static int resolve_home(char *buf, size_t size) {
 #ifdef _WIN32
     const char *up = getenv("USERPROFILE");
     if (up && up[0]) {
-        snprintf(buf, size, "%s", up);
-        return 1;
+        int n = snprintf(buf, size, "%s", up);
+        return (n >= 0 && (size_t)n < size) ? 1 : 0;
     }
     const char *hd = getenv("HOMEDRIVE");
     const char *hp = getenv("HOMEPATH");
     if (hd && hp && hd[0] && hp[0]) {
-        snprintf(buf, size, "%s%s", hd, hp);
-        return 1;
+        int n = snprintf(buf, size, "%s%s", hd, hp);
+        return (n >= 0 && (size_t)n < size) ? 1 : 0;
     }
 #endif
     const char *home = getenv("HOME");
     if (home && home[0]) {
-        snprintf(buf, size, "%s", home);
-        return 1;
+        int n = snprintf(buf, size, "%s", home);
+        return (n >= 0 && (size_t)n < size) ? 1 : 0;
     }
 #ifdef __ANDROID__
     if (is_dir("/data/data/com.termux/files/home")) {
-        snprintf(buf, size, "/data/data/com.termux/files/home");
-        return 1;
+        int n = snprintf(buf, size, "/data/data/com.termux/files/home");
+        return (n >= 0 && (size_t)n < size) ? 1 : 0;
     }
     const char *ext = getenv("EXTERNAL_STORAGE");
     if (ext && ext[0]) {
-        snprintf(buf, size, "%s", ext);
-        return 1;
+        int n = snprintf(buf, size, "%s", ext);
+        return (n >= 0 && (size_t)n < size) ? 1 : 0;
     }
     if (is_dir("/sdcard")) {
-        snprintf(buf, size, "/sdcard");
-        return 1;
+        int n = snprintf(buf, size, "/sdcard");
+        return (n >= 0 && (size_t)n < size) ? 1 : 0;
     }
 #endif
     return 0;
@@ -97,22 +99,30 @@ int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
-    char home[4096];
-    char ss_dir[4096];
-    char ss_lua[4096];
+    char home[SS_PATH_MAX];
+    char ss_dir[SS_PATH_MAX + 16];
+    char ss_lua[SS_PATH_MAX + 32];
 
     if (!resolve_home(home, sizeof(home))) {
         fprintf(stderr, "ss: unable to determine home directory\n");
         return 1;
     }
 
-    snprintf(ss_dir, sizeof(ss_dir), "%s%c.ss", home, PATH_SEP);
+    int dir_len = snprintf(ss_dir, sizeof(ss_dir), "%s%c.ss", home, PATH_SEP);
+    if (dir_len < 0 || (size_t)dir_len >= sizeof(ss_dir)) {
+        fprintf(stderr, "ss: home path too long\n");
+        return 1;
+    }
     if (!ensure_dir(ss_dir)) {
         fprintf(stderr, "ss: failed to create directory %s: %s\n", ss_dir, strerror(errno));
         return 1;
     }
 
-    snprintf(ss_lua, sizeof(ss_lua), "%s%css.lua", ss_dir, PATH_SEP);
+    int lua_len = snprintf(ss_lua, sizeof(ss_lua), "%s%css.lua", ss_dir, PATH_SEP);
+    if (lua_len < 0 || (size_t)lua_len >= sizeof(ss_lua)) {
+        fprintf(stderr, "ss: script path too long\n");
+        return 1;
+    }
     if (!path_exists(ss_lua)) {
         if (!write_embedded_lua(ss_lua)) {
             fprintf(stderr, "ss: failed to extract default %s: %s\n", ss_lua, strerror(errno));
@@ -137,7 +147,7 @@ int main(int argc, char **argv) {
     lua_pop(L, 2);
 
     extern int luaopen_yaml(lua_State *L);
-    // Inside your package.preload setup:
+    /* Inside your package.preload setup: */
     lua_getglobal(L, "package");
     lua_getfield(L, -1, "preload");
     lua_pushcfunction(L, luaopen_yaml);
