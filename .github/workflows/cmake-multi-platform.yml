@@ -55,6 +55,12 @@ jobs:
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=Release
 
+      - name: Set macOS deployment target
+        if: runner.os == 'macOS'
+        run: |
+          VER="$(sw_vers -productVersion | cut -d. -f1,2)"
+          echo "MACOSX_DEPLOYMENT_TARGET=${VER:-14.0}" >> "$GITHUB_ENV"
+
       - name: Build
         run: cmake --build build --config Release --parallel
 

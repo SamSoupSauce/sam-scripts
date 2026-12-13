@@ -26,16 +26,6 @@ set(SS_STAGE_LIB_DIR "${SS_LIBS_DIR}/lib")
 
 # --- 1. LuaJIT static library (built only when `make` runs) ---
 set(SS_LJ_SRC "${SS_LUAJIT_DIR}/src")
-if(WIN32)
-    set(SS_LUAJIT_LIB "${SS_STAGE_LIB_DIR}/lua51.lib")
-    set(_lj_build_cmd cmd /c msvcbuild.bat static)
-    set(_lj_built_lib "${SS_LJ_SRC}/lua51.lib")
-else()
-    set(SS_LUAJIT_LIB "${SS_STAGE_LIB_DIR}/libluajit.a")
-    set(_lj_build_cmd make -j${SS_JOBS} BUILDMODE=static)
-    set(_lj_built_lib "${SS_LJ_SRC}/libluajit.a")
-endif()
-
 set(_lj_staged_headers
     "${SS_STAGE_INC_DIR}/lua.h"
     "${SS_STAGE_INC_DIR}/lualib.h"
@@ -44,20 +34,72 @@ set(_lj_staged_headers
     "${SS_STAGE_INC_DIR}/luajit.h"
 )
 
-add_custom_command(
-    OUTPUT "${SS_LUAJIT_LIB}" ${_lj_staged_headers}
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${SS_STAGE_INC_DIR}" "${SS_STAGE_LIB_DIR}"
-    COMMAND ${_lj_build_cmd}
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_lj_built_lib}" "${SS_LUAJIT_LIB}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lua.h"     "${SS_STAGE_INC_DIR}/lua.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lualib.h"  "${SS_STAGE_INC_DIR}/lualib.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lauxlib.h" "${SS_STAGE_INC_DIR}/lauxlib.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luaconf.h" "${SS_STAGE_INC_DIR}/luaconf.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luajit.h"  "${SS_STAGE_INC_DIR}/luajit.h"
-    WORKING_DIRECTORY "${SS_LJ_SRC}"
-    COMMENT "Building static LuaJIT library"
-    VERBATIM
-)
+if(WIN32)
+    set(SS_LUAJIT_LIB "${SS_STAGE_LIB_DIR}/lua51.lib")
+    set(_lj_built_lib "${SS_LJ_SRC}/lua51.lib")
+    add_custom_command(
+        OUTPUT "${SS_LUAJIT_LIB}" ${_lj_staged_headers}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SS_STAGE_INC_DIR}" "${SS_STAGE_LIB_DIR}"
+        COMMAND cmd /c msvcbuild.bat static
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_lj_built_lib}" "${SS_LUAJIT_LIB}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lua.h"     "${SS_STAGE_INC_DIR}/lua.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lualib.h"  "${SS_STAGE_INC_DIR}/lualib.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lauxlib.h" "${SS_STAGE_INC_DIR}/lauxlib.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luaconf.h" "${SS_STAGE_INC_DIR}/luaconf.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luajit.h"  "${SS_STAGE_INC_DIR}/luajit.h"
+        WORKING_DIRECTORY "${SS_LJ_SRC}"
+        COMMENT "Building static LuaJIT library"
+        VERBATIM
+    )
+elseif(APPLE)
+    set(SS_LUAJIT_LIB "${SS_STAGE_LIB_DIR}/libluajit.a")
+    set(_lj_built_lib "${SS_LJ_SRC}/libluajit.a")
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(_lj_deploy_target "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    elseif(DEFINED ENV{MACOSX_DEPLOYMENT_TARGET} AND NOT "$ENV{MACOSX_DEPLOYMENT_TARGET}" STREQUAL "")
+        set(_lj_deploy_target "$ENV{MACOSX_DEPLOYMENT_TARGET}")
+    else()
+        execute_process(
+            COMMAND sw_vers -productVersion
+            OUTPUT_VARIABLE _sw_ver
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        string(REGEX REPLACE "^([0-9]+\.[0-9]+).*" "\\1" _lj_deploy_target "${_sw_ver}")
+        if(NOT _lj_deploy_target)
+            set(_lj_deploy_target "14.0")
+        endif()
+    endif()
+    add_custom_command(
+        OUTPUT "${SS_LUAJIT_LIB}" ${_lj_staged_headers}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SS_STAGE_INC_DIR}" "${SS_STAGE_LIB_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E env MACOSX_DEPLOYMENT_TARGET=${_lj_deploy_target}
+                make -C "${SS_LJ_SRC}" -j${SS_JOBS} BUILDMODE=static
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_lj_built_lib}" "${SS_LUAJIT_LIB}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lua.h"     "${SS_STAGE_INC_DIR}/lua.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lualib.h"  "${SS_STAGE_INC_DIR}/lualib.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lauxlib.h" "${SS_STAGE_INC_DIR}/lauxlib.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luaconf.h" "${SS_STAGE_INC_DIR}/luaconf.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luajit.h"  "${SS_STAGE_INC_DIR}/luajit.h"
+        COMMENT "Building static LuaJIT library"
+        VERBATIM
+    )
+else()
+    set(SS_LUAJIT_LIB "${SS_STAGE_LIB_DIR}/libluajit.a")
+    set(_lj_built_lib "${SS_LJ_SRC}/libluajit.a")
+    add_custom_command(
+        OUTPUT "${SS_LUAJIT_LIB}" ${_lj_staged_headers}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SS_STAGE_INC_DIR}" "${SS_STAGE_LIB_DIR}"
+        COMMAND make -C "${SS_LJ_SRC}" -j${SS_JOBS} BUILDMODE=static
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_lj_built_lib}" "${SS_LUAJIT_LIB}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lua.h"     "${SS_STAGE_INC_DIR}/lua.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lualib.h"  "${SS_STAGE_INC_DIR}/lualib.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/lauxlib.h" "${SS_STAGE_INC_DIR}/lauxlib.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luaconf.h" "${SS_STAGE_INC_DIR}/luaconf.h"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SS_LJ_SRC}/luajit.h"  "${SS_STAGE_INC_DIR}/luajit.h"
+        COMMENT "Building static LuaJIT library"
+        VERBATIM
+    )
+endif()
 
 # --- 2. libyaml static library (built only when `make` runs) ---
 set(SS_YAML_SRC_COPY "${SS_LIBS_DIR}/yaml-0.2.7-src")
