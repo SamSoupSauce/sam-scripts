@@ -191,6 +191,20 @@
     .modal-box textarea { min-height: 68px; resize: vertical; }
     .err-banner { color: var(--red); font-size: 12px; font-family: var(--mono); display: none; }
     .err-banner.open { display: block; }
+    .skills-banner {
+      border: 1px solid var(--border); background: var(--code-bg); border-radius: 6px;
+      padding: 8px 10px; font-family: var(--mono); font-size: 12px; display: none; flex-direction: column; gap: 4px;
+    }
+    .skills-banner.open { display: flex; }
+    .skills-banner.ok { border-color: #265432; color: var(--green); }
+    .skills-banner.warn { border-color: #5c4416; color: var(--yellow); }
+    .skills-banner.err { border-color: #6e2d2c; color: var(--red); }
+    .check-details {
+      font-family: var(--mono); font-size: 11px; line-height: 1.4;
+      padding: 5px 7px; border-radius: 5px; background: var(--code-bg); border: 1px solid var(--border);
+    }
+    .check-details .c-err { color: var(--red); }
+    .check-details .c-warn { color: var(--yellow); }
   </style>
 </head>
 <body>
@@ -207,6 +221,7 @@
       <span class="pill accent"><strong id="hud-badge">tok:0 ctx:0.0%</strong></span>
       <span class="pill">session: <strong id="hud-session">default</strong></span>
       <button id="btn-tools-shortcut" type="button" class="sm">Tools</button>
+      <button id="btn-skills-shortcut" type="button" class="sm">Skills</button>
       <button id="btn-pkgs-shortcut" type="button" class="sm">Packages</button>
       <button id="btn-journal-shortcut" type="button" class="sm">Journal</button>
     </div>
@@ -217,7 +232,7 @@
       <div id="transcript"></div>
       <div class="composer-wrap">
         <div class="composer">
-          <textarea id="prompt" placeholder="Ask ss anything, or run /help, /compact, /model ... (Ctrl+Enter to send)"></textarea>
+          <textarea id="prompt" placeholder="Ask ss anything, or run /help, /tools, /skills, /compact, /model ... (Ctrl+Enter to send)"></textarea>
           <div class="composer-actions">
             <button id="btn-send" class="primary" type="button">Send</button>
             <span class="hint">Ctrl+Enter</span>
@@ -229,6 +244,7 @@
     <aside id="drawer">
       <div class="tabs">
         <button class="tab-btn active" data-tab="tools" id="tab-btn-tools" type="button">Tools</button>
+        <button class="tab-btn" data-tab="skills" id="tab-btn-skills" type="button">Skills</button>
         <button class="tab-btn" data-tab="packages" id="tab-btn-packages" type="button">Packages</button>
         <button class="tab-btn" data-tab="journal" id="tab-btn-journal" type="button">Journal</button>
         <button class="sm" id="btn-close-drawer" type="button" style="border:none;border-radius:0;padding:0 12px;" title="Close panel">✕</button>
@@ -243,6 +259,24 @@
           <button id="btn-tools-refresh" class="sm" type="button">Refresh</button>
         </div>
         <div id="tools-list"></div>
+      </section>
+
+      <!-- Skills Tab -->
+      <section class="tab-pane" id="pane-skills">
+        <div class="pane-bar">
+          <input id="skill-filter" type="text" placeholder="Filter skills..." />
+          <button id="btn-skills-add" class="primary sm" type="button">+ Add</button>
+          <button id="btn-skills-reload" class="sm" type="button">Reload</button>
+          <button id="btn-skills-check" class="sm" type="button">Check All</button>
+        </div>
+        <div class="pane-bar">
+          <input id="skill-load-path" type="text" placeholder="Load external path (dir or SKILL.md)..." />
+          <button id="btn-skill-load-path" class="sm" type="button">Load</button>
+          <button id="btn-skills-all-on" class="sm" type="button">Enable All</button>
+          <button id="btn-skills-all-off" class="sm danger" type="button">Unload All</button>
+        </div>
+        <div id="skills-check-banner" class="skills-banner"></div>
+        <div id="skills-list"></div>
       </section>
 
       <!-- Packages Tab -->
@@ -338,6 +372,50 @@
   </div>
 </div>
 
+<!-- Skill Add / Import / Edit Modal -->
+<div id="skill-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <strong id="sm-title">Add Skill</strong>
+    <div id="sm-error" class="err-banner"></div>
+    <div id="sm-path-row" class="hint" style="display:none;"></div>
+    <label id="sm-mode-row">
+      Source Mode
+      <select id="sm-mode">
+        <option value="create">Create New Skill in ~/.ss/skills/</option>
+        <option value="import">Import / Copy from Local Path</option>
+      </select>
+    </label>
+    <div id="sm-create-fields" style="display:flex; flex-direction:column; gap:10px;">
+      <label>
+        Skill Name
+        <input id="sm-name" type="text" placeholder="e.g. code-review" />
+      </label>
+      <label>
+        Description
+        <input id="sm-desc" type="text" placeholder="When should the agent use this skill?" />
+      </label>
+      <label>
+        Instructions (Markdown Body)
+        <textarea id="sm-body" style="min-height:150px; font-family:var(--mono);" placeholder="# Skill Title&#10;&#10;Step-by-step instructions..."></textarea>
+      </label>
+    </div>
+    <div id="sm-import-fields" style="display:none; flex-direction:column; gap:10px;">
+      <label>
+        Source Path (Skill directory or SKILL.md)
+        <input id="sm-import-path" type="text" placeholder="e.g. ./my-skill or C:\path\to\SKILL.md" />
+      </label>
+      <label>
+        Override Skill Name (optional)
+        <input id="sm-import-name" type="text" placeholder="Leave blank to use frontmatter/folder name" />
+      </label>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+      <button id="sm-cancel" type="button">Cancel</button>
+      <button id="sm-save" class="primary" type="button">Save Skill</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function () {
   const TOKEN_KEY = "ss_daemon_token";
@@ -359,11 +437,14 @@
   let activeThinkText = "";
 
   let stateTools = [];
+  let stateSkills = [];
+  let stateSkillsCheck = null;
   let statePackages = [];
   let stateJournal = [];
   let stateOs = "";
   let pendingPkgInstall = null;
   let editingJournalId = null;
+  let editingSkillTarget = null;
 
   const els = {
     dot: document.getElementById("conn-dot"),
@@ -381,6 +462,31 @@
     toolsList: document.getElementById("tools-list"),
     toolsAllOn: document.getElementById("btn-tools-all-on"),
     toolsAllOff: document.getElementById("btn-tools-all-off"),
+    skillFilter: document.getElementById("skill-filter"),
+    skillsList: document.getElementById("skills-list"),
+    skillsAdd: document.getElementById("btn-skills-add"),
+    skillsReload: document.getElementById("btn-skills-reload"),
+    skillsCheck: document.getElementById("btn-skills-check"),
+    skillLoadPath: document.getElementById("skill-load-path"),
+    skillLoadPathBtn: document.getElementById("btn-skill-load-path"),
+    skillsAllOn: document.getElementById("btn-skills-all-on"),
+    skillsAllOff: document.getElementById("btn-skills-all-off"),
+    skillsCheckBanner: document.getElementById("skills-check-banner"),
+    smModal: document.getElementById("skill-modal"),
+    smTitle: document.getElementById("sm-title"),
+    smError: document.getElementById("sm-error"),
+    smPathRow: document.getElementById("sm-path-row"),
+    smModeRow: document.getElementById("sm-mode-row"),
+    smMode: document.getElementById("sm-mode"),
+    smCreateFields: document.getElementById("sm-create-fields"),
+    smImportFields: document.getElementById("sm-import-fields"),
+    smName: document.getElementById("sm-name"),
+    smDesc: document.getElementById("sm-desc"),
+    smBody: document.getElementById("sm-body"),
+    smImportPath: document.getElementById("sm-import-path"),
+    smImportName: document.getElementById("sm-import-name"),
+    smCancel: document.getElementById("sm-cancel"),
+    smSave: document.getElementById("sm-save"),
     pkgsOsLabel: document.getElementById("pkgs-os-label"),
     pkgsList: document.getElementById("pkgs-list"),
     pkgsRefresh: document.getElementById("btn-pkgs-refresh"),
@@ -654,6 +760,315 @@
   els.toolsAllOff.addEventListener("click", function () { toggleTool("*", false); });
   const toolsRefreshBtn = document.getElementById("btn-tools-refresh");
   if (toolsRefreshBtn) toolsRefreshBtn.addEventListener("click", refreshTools);
+
+  /* ---------------- Skills UI ---------------- */
+  function findCheckItemForSkill(skill) {
+    if (!stateSkillsCheck || !Array.isArray(stateSkillsCheck.items)) return null;
+    for (let i = 0; i < stateSkillsCheck.items.length; i++) {
+      const it = stateSkillsCheck.items[i];
+      if ((skill.path && it.path === skill.path) || (it.name === skill.name && it.slug === skill.slug)) {
+        return it;
+      }
+    }
+    return null;
+  }
+
+  function renderSkills() {
+    const filter = els.skillFilter.value.trim().toLowerCase();
+    const enabledCount = stateSkills.filter(function (s) { return !!s.enabled; }).length;
+    document.getElementById("tab-btn-skills").textContent = "Skills (" + enabledCount + "/" + stateSkills.length + ")";
+
+    if (stateSkillsCheck && Array.isArray(stateSkillsCheck.items)) {
+      const c = stateSkillsCheck;
+      const cls = (c.errors > 0) ? "err" : ((c.warnings > 0) ? "warn" : "ok");
+      els.skillsCheckBanner.className = "skills-banner open " + cls;
+      els.skillsCheckBanner.textContent = "Check: " + (c.passed || 0) + " ok, " + (c.warnings || 0) + " warning(s), " + (c.errors || 0) + " error(s)";
+    } else {
+      els.skillsCheckBanner.className = "skills-banner";
+      els.skillsCheckBanner.textContent = "";
+    }
+
+    els.skillsList.innerHTML = "";
+    const shown = stateSkills.filter(function (s) {
+      return !filter
+        || (s.name || "").toLowerCase().includes(filter)
+        || (s.description || "").toLowerCase().includes(filter)
+        || (s.path || "").toLowerCase().includes(filter);
+    });
+    if (shown.length === 0) {
+      const emp = document.createElement("div");
+      emp.className = "hint";
+      emp.textContent = stateSkills.length === 0 ? "(no skills installed — click + Add or Load)" : "(no matching skills)";
+      els.skillsList.appendChild(emp);
+      return;
+    }
+
+    shown.forEach(function (s) {
+      const card = document.createElement("div");
+      card.className = "item-card" + (s.enabled ? "" : " disabled");
+
+      const head = document.createElement("div");
+      head.className = "item-head";
+
+      const titleWrap = document.createElement("div");
+      titleWrap.style.display = "flex";
+      titleWrap.style.alignItems = "center";
+      titleWrap.style.gap = "6px";
+      titleWrap.style.flexWrap = "wrap";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "item-title";
+      nameEl.textContent = s.name;
+      titleWrap.appendChild(nameEl);
+
+      const srcTag = document.createElement("span");
+      srcTag.className = "tag " + (s.source === "external" ? "accent" : "");
+      srcTag.textContent = s.source || "local";
+      titleWrap.appendChild(srcTag);
+
+      const chkItem = findCheckItemForSkill(s);
+      if (s.parse_error) {
+        const errTag = document.createElement("span");
+        errTag.className = "tag err";
+        errTag.textContent = "yaml error";
+        titleWrap.appendChild(errTag);
+      } else if (chkItem) {
+        const chkTag = document.createElement("span");
+        chkTag.className = "tag " + (chkItem.status === "error" ? "err" : (chkItem.status === "warning" ? "warn" : "ok"));
+        chkTag.textContent = chkItem.status;
+        titleWrap.appendChild(chkTag);
+      }
+
+      const sw = document.createElement("label");
+      sw.className = "switch";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !!s.enabled;
+      cb.addEventListener("change", function () {
+        runSkillsApi({
+          action: cb.checked ? "load" : "unload",
+          name: s.name,
+        }, false);
+      });
+      const lbl = document.createElement("span");
+      lbl.textContent = s.enabled ? "on" : "off";
+      sw.appendChild(cb);
+      sw.appendChild(lbl);
+
+      head.appendChild(titleWrap);
+      head.appendChild(sw);
+
+      const desc = document.createElement("div");
+      desc.className = "item-desc";
+      desc.textContent = s.description || "(no description)";
+
+      const pathEl = document.createElement("div");
+      pathEl.className = "hint";
+      pathEl.style.wordBreak = "break-all";
+      pathEl.textContent = s.path || "";
+
+      card.appendChild(head);
+      card.appendChild(desc);
+      if (s.path) card.appendChild(pathEl);
+
+      const issues = [];
+      if (s.parse_error) issues.push({ type: "err", text: "YAML: " + s.parse_error });
+      if (chkItem) {
+        (chkItem.errors || []).forEach(function (e) { issues.push({ type: "err", text: "ERROR: " + e }); });
+        (chkItem.warnings || []).forEach(function (w) { issues.push({ type: "warn", text: "WARN: " + w }); });
+      }
+      if (issues.length > 0) {
+        const det = document.createElement("div");
+        det.className = "check-details";
+        issues.forEach(function (iss) {
+          const line = document.createElement("div");
+          line.className = iss.type === "err" ? "c-err" : "c-warn";
+          line.textContent = iss.text;
+          det.appendChild(line);
+        });
+        card.appendChild(det);
+      }
+
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "6px";
+      actions.style.flexWrap = "wrap";
+
+      const btnEdit = document.createElement("button");
+      btnEdit.className = "sm";
+      btnEdit.textContent = "View / Edit";
+      btnEdit.addEventListener("click", function () { openSkillModal(s); });
+      actions.appendChild(btnEdit);
+
+      const btnChk = document.createElement("button");
+      btnChk.className = "sm";
+      btnChk.textContent = "Check";
+      btnChk.addEventListener("click", function () {
+        runSkillsApi({ action: "check", name: s.name }, true);
+      });
+      actions.appendChild(btnChk);
+
+      const btnRel = document.createElement("button");
+      btnRel.className = "sm";
+      btnRel.textContent = "Reload";
+      btnRel.addEventListener("click", function () {
+        runSkillsApi({ action: "reload", name: s.name }, true);
+      });
+      actions.appendChild(btnRel);
+
+      const btnRem = document.createElement("button");
+      btnRem.className = "sm danger";
+      btnRem.textContent = "Remove";
+      btnRem.addEventListener("click", function () {
+        const promptMsg = (s.source === "external")
+          ? ("Detach external skill '" + s.name + "' from runtime? (Disk files are not deleted)")
+          : ("Permanently remove skill '" + s.name + "' from ~/.ss/skills/?");
+        if (window.confirm(promptMsg)) {
+          runSkillsApi({ action: "remove", name: s.name }, true);
+        }
+      });
+      actions.appendChild(btnRem);
+
+      card.appendChild(actions);
+      els.skillsList.appendChild(card);
+    });
+  }
+
+  async function runSkillsApi(payload, logResult) {
+    try {
+      const res = await apiFetch("/api/skills", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ session_id: sessionId }, payload)),
+      });
+      if (Array.isArray(res.skills)) {
+        stateSkills = res.skills;
+      }
+      if (res.check) {
+        if (payload.action === "check" && payload.name && stateSkillsCheck && Array.isArray(stateSkillsCheck.items)) {
+          const updatedItem = res.check.items && res.check.items[0];
+          if (updatedItem) {
+            const nextItems = stateSkillsCheck.items.filter(function (it) {
+              return it.path !== updatedItem.path && it.name !== updatedItem.name;
+            });
+            nextItems.push(updatedItem);
+            let p = 0, w = 0, e = 0;
+            nextItems.forEach(function (it) {
+              if (it.status === "error") e++;
+              else if (it.status === "warning") w++;
+              else p++;
+            });
+            stateSkillsCheck = { ok: e === 0, passed: p, warnings: w, errors: e, items: nextItems };
+          } else {
+            stateSkillsCheck = res.check;
+          }
+        } else {
+          stateSkillsCheck = res.check;
+        }
+      } else if (payload.action === "reload" || payload.action === "remove" || payload.action === "add" || payload.action === "edit") {
+        if (!payload.name) stateSkillsCheck = null;
+      }
+      renderSkills();
+      if (logResult) {
+        const text = res.message || res.error || "Done.";
+        const preview = text.split("\n")[0].slice(0, 96);
+        addCollapsibleLog("[skills] " + preview, text, res.ok === false ? "err" : "");
+      }
+      return res;
+    } catch (e) {
+      addCollapsibleLog("[error] Skills request failed", String(e), "err");
+      return { ok: false, error: String(e) };
+    }
+  }
+
+  function syncSkillModalMode() {
+    const isCreate = editingSkillTarget !== null || els.smMode.value === "create";
+    els.smCreateFields.style.display = isCreate ? "flex" : "none";
+    els.smImportFields.style.display = isCreate ? "none" : "flex";
+  }
+
+  function openSkillModal(skill) {
+    editingSkillTarget = skill ? skill.name : null;
+    els.smError.textContent = "";
+    els.smError.classList.remove("open");
+    if (skill) {
+      els.smTitle.textContent = "Edit Skill: " + skill.name;
+      els.smModeRow.style.display = "none";
+      els.smPathRow.style.display = "block";
+      els.smPathRow.textContent = "File: " + (skill.path || "");
+      els.smName.value = skill.name || "";
+      els.smDesc.value = skill.description || "";
+      els.smBody.value = skill.body || "";
+    } else {
+      els.smTitle.textContent = "Add Skill";
+      els.smModeRow.style.display = "flex";
+      els.smPathRow.style.display = "none";
+      els.smPathRow.textContent = "";
+      els.smMode.value = "create";
+      els.smName.value = "";
+      els.smDesc.value = "";
+      els.smBody.value = "";
+      els.smImportPath.value = "";
+      els.smImportName.value = "";
+    }
+    syncSkillModalMode();
+    els.smModal.classList.add("open");
+  }
+
+  els.skillFilter.addEventListener("input", renderSkills);
+  els.skillsAdd.addEventListener("click", function () { openSkillModal(null); });
+  els.skillsReload.addEventListener("click", function () { runSkillsApi({ action: "reload" }, true); });
+  els.skillsCheck.addEventListener("click", function () { runSkillsApi({ action: "check" }, true); });
+  els.skillsAllOn.addEventListener("click", function () { runSkillsApi({ action: "load", name: "*" }, true); });
+  els.skillsAllOff.addEventListener("click", function () { runSkillsApi({ action: "unload", name: "*" }, true); });
+  els.skillLoadPathBtn.addEventListener("click", function () {
+    const p = els.skillLoadPath.value.trim();
+    if (!p) return;
+    runSkillsApi({ action: "load", path: p }, true).then(function (res) {
+      if (res && res.ok) els.skillLoadPath.value = "";
+    });
+  });
+  els.skillLoadPath.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      els.skillLoadPathBtn.click();
+    }
+  });
+  els.smMode.addEventListener("change", syncSkillModalMode);
+  els.smCancel.addEventListener("click", function () { els.smModal.classList.remove("open"); });
+  els.smSave.addEventListener("click", async function () {
+    els.smError.classList.remove("open");
+    let payload;
+    if (editingSkillTarget) {
+      payload = {
+        action: "edit",
+        name: editingSkillTarget,
+        new_name: els.smName.value.trim(),
+        description: els.smDesc.value.trim(),
+        instructions: els.smBody.value,
+      };
+    } else if (els.smMode.value === "import") {
+      payload = {
+        action: "add",
+        path: els.smImportPath.value.trim(),
+        name: els.smImportName.value.trim(),
+      };
+    } else {
+      payload = {
+        action: "add",
+        name: els.smName.value.trim(),
+        description: els.smDesc.value.trim(),
+        instructions: els.smBody.value,
+      };
+    }
+    const res = await runSkillsApi(payload, true);
+    if (!res.ok) {
+      els.smError.textContent = res.error || res.message || "Failed saving skill";
+      els.smError.classList.add("open");
+      return;
+    }
+    els.smModal.classList.remove("open");
+  });
 
   /* ---------------- Packages UI ---------------- */
   function renderPackages() {
@@ -1007,10 +1422,12 @@
     stateOs = st.os || "";
 
     stateTools = sess.tool_states || st.tool_states || [];
+    stateSkills = sess.skills || st.skills || [];
     statePackages = st.packages_catalog || st.packages || [];
     stateJournal = sess.journal || [];
 
     renderTools();
+    renderSkills();
     renderPackages();
     renderJournal();
     renderTranscriptHistory(sess.transcript || []);
@@ -1051,6 +1468,18 @@
         stateTools = d.tools;
         renderTools();
       }
+    });
+
+    es.addEventListener("skills_updated", function (ev) {
+      const d = JSON.parse(ev.data);
+      if (d.session_id && d.session_id !== sessionId) return;
+      if (Array.isArray(d.skills)) {
+        stateSkills = d.skills;
+      }
+      if (d.check) {
+        stateSkillsCheck = d.check;
+      }
+      renderSkills();
     });
 
     es.addEventListener("packages_updated", function (ev) {
@@ -1194,6 +1623,11 @@
       } else {
         await refreshTools();
       }
+      return;
+    }
+    if (trimmed === "/skills" || trimmed.startsWith("/skills ")) {
+      els.prompt.value = "";
+      await runSkillsApi({ command: trimmed }, true);
       return;
     }
     els.prompt.value = "";

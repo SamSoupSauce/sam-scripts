@@ -348,6 +348,7 @@ function M.new_http_handlers(ss_root, script_dir)
                 sessions         = slist,
                 tools            = get_available_tools(sess.os_name),
                 tool_states      = chat.get_tools_info(sess),
+                skills           = chat.get_skills_info(sess),
                 packages         = get_installed_packages(),
                 packages_catalog = catalog,
             }
@@ -366,6 +367,7 @@ function M.new_http_handlers(ss_root, script_dir)
                 transcript    = sess.transcript,
                 journal       = chat.get_journal(sess),
                 tool_states   = chat.get_tools_info(sess),
+                skills        = chat.get_skills_info(sess),
                 usage         = sess.session_state.usage,
             }
         end,
@@ -382,6 +384,28 @@ function M.new_http_handlers(ss_root, script_dir)
                 return { ok = false, error = tostring(res_or_err) }
             end
             return { ok = true, session_id = sess.id, tools = res_or_err }
+        end,
+
+        get_skills = function(sid)
+            local sess = get_session_obj({ session_id = sid or "default" })
+            return chat.get_skills_info(sess)
+        end,
+
+        mutate_skills = function(body)
+            local sess = get_session_obj(body)
+            local prev_cwd = sys.getcwd()
+            if type(body.cwd) == "string" and body.cwd ~= "" and sys.is_dir(body.cwd) then
+                pcall(sys.chdir, body.cwd)
+            end
+            local ok_c, res = xpcall(function()
+                return chat.mutate_skills(sess, body)
+            end, debug.traceback)
+            pcall(sys.chdir, prev_cwd)
+            if not ok_c then
+                return { ok = false, session_id = sess.id, error = tostring(res) }
+            end
+            res.session_id = sess.id
+            return res
         end,
 
         get_packages = function(target_os)
@@ -420,6 +444,11 @@ function M.new_http_handlers(ss_root, script_dir)
                 local ok_s, cont_or_err = xpcall(function()
                     return chat.backend_slash(sess, prompt, task.cwd, ui)
                 end, debug.traceback)
+                if prompt:match("^[:/]skills") then
+                    emit("skills_updated", { session_id = sess.id, skills = chat.get_skills_info(sess) })
+                elseif prompt:match("^[:/]tools") then
+                    emit("tools_updated", { session_id = sess.id, tools = chat.get_tools_info(sess) })
+                end
                 emit("done", {
                     ok         = ok_s,
                     quit       = ok_s and (cont_or_err == false) or false,

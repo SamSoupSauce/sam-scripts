@@ -334,6 +334,23 @@ function M.new(opts)
             end
             return json_resp(res.ok and 200 or 400, res)
 
+        elseif req.method == "GET" and path == "/api/skills" then
+            local sid = (req.query and req.query.session_id) or "default"
+            local skills = self.handlers.get_skills and self.handlers.get_skills(sid) or {}
+            return json_resp(200, { ok = true, session_id = sid, skills = skills })
+
+        elseif req.method == "POST" and path == "/api/skills" then
+            local ok_b, body = pcall(json.decode, req.body ~= "" and req.body or "{}")
+            if not ok_b or type(body) ~= "table" then
+                return json_resp(400, { ok = false, error = "Invalid JSON body" })
+            end
+            local sid = (type(body.session_id) == "string" and body.session_id ~= "") and body.session_id or "default"
+            local res = self.handlers.mutate_skills and self.handlers.mutate_skills(body) or { ok = false, error = "skills handler unavailable" }
+            if res.skills then
+                self:broadcast_sse("skills_updated", { session_id = sid, skills = res.skills, check = res.check })
+            end
+            return json_resp(res.ok and 200 or 400, res)
+
         elseif req.method == "GET" and path == "/api/packages" then
             local target_os = req.query and req.query.os
             local res = self.handlers.get_packages and self.handlers.get_packages(target_os) or { ok = true, packages = {} }

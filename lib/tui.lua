@@ -21,8 +21,8 @@ M.COMMANDS = {
     { name = "/clear",   args = "",       desc = "Clear conversation context" },
     { name = "/journal", args = "",       desc = "Show recent ~/.ss/journal.json entries" },
     { name = "/memory",  args = "",       desc = "Show ~/.ss/MEMORY.md contents" },
-    { name = "/tools",   args = "[list|load|unload|refresh]",       desc = "Manage & reload daemon tools" },
-    { name = "/skills",  args = "",       desc = "List available skills" },
+    { name = "/tools",   args = "[list|load|unload|refresh]",              desc = "Manage & reload daemon tools" },
+    { name = "/skills",  args = "[add|load|unload|remove|reload|check]",    desc = "Manage & validate daemon skills" },
     { name = "/exit",    args = "",       desc = "Exit frontend (daemon keeps running)" },
     { name = "/quit",    args = "",       desc = "Exit frontend (daemon keeps running)" },
 }
@@ -241,15 +241,6 @@ function State:append_tail(chunk, kind)
     end
     self.scroll_offset = 0
 end
-    local combined = (self.tail_text or "") .. add
-    local chars = split_utf8(combined)
-    if #chars > 240 then
-        combined = slice_chars(chars, #chars - 239, #chars)
-    end
-    self.tail_text = combined
-    if kind then self.tail_kind = kind end
-end
-
 function State:get_text()
     return table.concat(self.chars)
 end
@@ -395,20 +386,49 @@ function State:delete_to_start()
     end
 end
 
+local SUBCOMMAND_COMPLETIONS = {
+    ["/skills"] = {
+        { name = "/skills list",   args = "",                    desc = "List all discovered skills and status" },
+        { name = "/skills add",    args = "<name|path>",         desc = "Add/import a skill into ~/.ss/skills/" },
+        { name = "/skills load",   args = "<name|path|*>",       desc = "Enable or load external skill at runtime" },
+        { name = "/skills unload", args = "<name|*>",            desc = "Disable skill in current session" },
+        { name = "/skills remove", args = "<name>",              desc = "Remove skill from disk or detach external" },
+        { name = "/skills reload", args = "[name]",              desc = "Re-scan & re-parse skills from disk" },
+        { name = "/skills check",  args = "[name]",              desc = "Validate skill frontmatter & structure" },
+    },
+    ["/tools"] = {
+        { name = "/tools list",    args = "",                    desc = "List discovered tools and status" },
+        { name = "/tools load",    args = "<name|path>",         desc = "Enable or load .lua tool at runtime" },
+        { name = "/tools unload",  args = "<name>",              desc = "Disable tool in current session" },
+        { name = "/tools refresh", args = "",                    desc = "Re-scan tools from disk" },
+    },
+}
+
 -- Slash & colon command autocomplete
 function State:get_completions()
     if self.ac_dismissed then return {}, 1, "" end
     local text = self:get_text()
-    if not text:match("^[:/][^%s]*$") then
-        return {}, 1, ""
-    end
     local low = text:lower()
     local matches = {}
-    for _, cmd in ipairs(self.commands) do
-        if cmd.name:sub(1, #low):lower() == low then
-            matches[#matches + 1] = cmd
+
+    local base, sub_prefix = low:match("^(/[a-z]+)%s+([^%s]*)$")
+    if base and SUBCOMMAND_COMPLETIONS[base] then
+        local norm_low = base .. " " .. sub_prefix
+        for _, cmd in ipairs(SUBCOMMAND_COMPLETIONS[base]) do
+            if cmd.name:sub(1, #norm_low):lower() == norm_low then
+                matches[#matches + 1] = cmd
+            end
         end
+    elseif text:match("^[:/][^%s]*$") then
+        for _, cmd in ipairs(self.commands) do
+            if cmd.name:sub(1, #low):lower() == low then
+                matches[#matches + 1] = cmd
+            end
+        end
+    else
+        return {}, 1, ""
     end
+
     if #matches == 0 then return {}, 1, "" end
     local idx = math.max(1, math.min(#matches, self.ac_index))
     local sel = matches[idx]

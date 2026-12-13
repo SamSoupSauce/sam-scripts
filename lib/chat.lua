@@ -523,26 +523,174 @@ end
 ---------------------------------------------------------------------------
 -- Skill & Installed Package Tool Discovery
 ---------------------------------------------------------------------------
-local function load_skills(ss_root)
+local function normalize_skill_key(p)
+    local abs = sys.abspath(tostring(p or ""))
+    if sys.is_windows then
+        return abs:gsub("/", "\\"):lower()
+    end
+    return abs:gsub("\\", "/")
+end
+
+local function is_path_inside(child_path, parent_dir)
+    local c = normalize_skill_key(child_path):gsub("[/\\]+$", "")
+    local p = normalize_skill_key(parent_dir):gsub("[/\\]+$", "")
+    if c == "" or p == "" or c == p then return false end
+    local sep = sys.is_windows and "\\" or "/"
+    return c:sub(1, #p + 1) == (p .. sep)
+end
+
+local function unquote_arg(s)
+    s = tostring(s or ""):match("^%s*(.-)%s*$")
+    if (#s >= 2) and ((s:sub(1, 1) == '"' and s:sub(-1) == '"') or (s:sub(1, 1) == "'" and s:sub(-1) == "'")) then
+        return s:sub(2, -2)
+    end
+    return s
+end
+
+local function sanitize_skill_slug(name)
+    local s = tostring(name or ""):match("^%s*(.-)%s*$")
+    if s == "" then return nil, "Skill name is required." end
+    if s:find("[/\\]") or s:find("%.%.") or s:find("[%c]") then
+        return nil, "Invalid skill name (cannot contain path separators or '..'): " .. s
+    end
+    local slug = s:gsub("%s+", "-")
+    if not slug:match("^[%w][%w%._%-]*$") then
+        return nil, "Invalid skill name '" .. s .. "' (use alphanumeric, '.', '_', '-' characters)."
+    end
+    return slug
+end
+
+local function yaml_scalar(val)
+    local str = tostring(val or ""):gsub("[\r\n]+", " "):match("^%s*(.-)%s*$")
+    local low = str:lower()
+    if str == "" or low == "true" or low == "false" or low == "yes" or low == "no"
+        or low == "on" or low == "off" or low == "null" or str == "~"
+        or tonumber(str) ~= nil
+        or str:match("[:#%{%}%[%],&%*%?|<>=!%%@`\"']")
+        or str:match("^%-%s") then
+        str = str:gsub("\\", "\\\\"):gsub('"', '\\"')
+        return '"' .. str .. '"'
+    end
+    return str
+end
+
+local function build_skill_md(name, description, body)
+    local desc = tostring(description or ""):match("^%s*(.-)%s*$")
+    local instr = tostring(body or ""):gsub("\r\n", "\n")
+    if not instr:match("%S") then
+        instr = string.format("# %s\n\n%s\n", name, (desc ~= "" and desc or ("Instructions for " .. name .. ".")))
+    elseif instr:sub(-1) ~= "\n" then
+        instr = instr .. "\n"
+    end
+    return table.concat({
+        "---",
+        "name: " .. yaml_scalar(name),
+        "description: " .. yaml_scalar(desc),
+        "---",
+        "",
+        instr,
+    }, "\n")
+end
+
+local function get_extra_skill_map(ss_root)
+    _G._SS_EXTRA_SKILL_PATHS = _G._SS_EXTRA_SKILL_PATHS or {}
+    local key = normalize_skill_key(ss_root)
+    _G._SS_EXTRA_SKILL_PATHS[key] = _G._SS_EXTRA_SKILL_PATHS[key] or {}
+    return _G._SS_EXTRA_SKILL_PATHS[key]
+end
+
+local function resolve_skill_path(raw_path, ss_root)
+    local p = unquote_arg(raw_path)
+    if p == "" then return nil, nil, "Path is required." end
+    local candidates = { p }
+    if not (p:match("^[A-Za-z]:[/\\]") or p:sub(1, 1) == "/" or p:sub(1, 1) == "\\") then
+        candidates[#candidates + 1] = sys.join(ss_root, p)
+    end
+    for _, cand in ipairs(candidates) do
+        if sys.is_dir(cand) then
+            local md = sys.join(cand, "SKILL.md")
+            if sys.is_file(md) then
+                return sys.abspath(md), sys.abspath(cand)
+            end
+            return nil, sys.abspath(cand), "Directory does not contain SKILL.md: " .. cand
+        elseif sys.is_file(cand) then
+            return sys.abspath(cand), nil
+        end
+    end
+    return nil, nil, "Skill path not found: " .. p
+end
+
+local function parse_skill_file(file_path, fallback_slug, source)
+    local raw = read_file(file_path)
+    if not raw then return nil end
+    local has_fm = raw:match("^%-%-%-\r?\n") ~= nil
+    local meta, body_or_err = parse_frontmatter(raw)
+    local parse_err = nil
+    local body = raw
+    if type(meta) ~= "table" then
+        parse_err = tostring(body_or_err or "Invalid YAML frontmatter")
+        meta = {}
+        body = ""
+    else
+        body = tostring(body_or_err or "")
+    end
+    local name_raw = (type(meta.name) == "string") and meta.name:match("^%s*(.-)%s*$") or ""
+    local desc_raw = (type(meta.description) == "string") and meta.description:match("^%s*(.-)%s*$") or ""
+    local dir = file_path:match("^(.*)[/\\][^/\\]+$") or ""
+    local slug = fallback_slug or dir:match("([^/\\]+)$") or (file_path:match("([^/\\]+)$") or "skill"):gsub("%.md$", "")
+    return {
+        name            = (name_raw ~= "") and name_raw or slug,
+        slug            = slug,
+        description     = desc_raw,
+        path            = file_path,
+        dir             = dir,
+        source          = source or "local",
+        body            = body,
+        raw             = raw,
+        has_frontmatter = has_fm,
+        frontmatter_name = name_raw,
+        parse_error     = parse_err,
+    }
+end
+
+local function load_skills(ss_root, disabled_skills)
     local skills_dir = sys.join(ss_root, "skills")
     local index = {}
-    if not sys.is_dir(skills_dir) then return index end
-    local entries = sys.listdir(skills_dir)
-    table.sort(entries, function(a, b) return a.name < b.name end)
-    for _, ent in ipairs(entries) do
-        if ent.is_dir then
-            local skill_md = sys.join(skills_dir, ent.name, "SKILL.md")
-            local raw = read_file(skill_md)
-            if raw then
-                local meta, _ = parse_frontmatter(raw)
-                index[#index + 1] = {
-                    name = meta.name or ent.name,
-                    description = meta.description or "",
-                    path = skill_md,
-                }
+    local seen_paths = {}
+
+    if sys.is_dir(skills_dir) then
+        local entries = sys.listdir(skills_dir)
+        table.sort(entries, function(a, b) return a.name < b.name end)
+        for _, ent in ipairs(entries) do
+            if ent.is_dir then
+                local skill_md = sys.join(skills_dir, ent.name, "SKILL.md")
+                local rec = parse_skill_file(skill_md, ent.name, "local")
+                if rec then
+                    rec.enabled = not (disabled_skills and disabled_skills[rec.name])
+                    seen_paths[normalize_skill_key(skill_md)] = true
+                    index[#index + 1] = rec
+                end
             end
         end
     end
+
+    local extra = get_extra_skill_map(ss_root)
+    local extra_list = {}
+    for norm_k, path in pairs(extra) do
+        extra_list[#extra_list + 1] = { key = norm_k, path = path }
+    end
+    table.sort(extra_list, function(a, b) return a.path < b.path end)
+    for _, item in ipairs(extra_list) do
+        if not seen_paths[item.key] and sys.is_file(item.path) then
+            local rec = parse_skill_file(item.path, nil, "external")
+            if rec then
+                rec.enabled = not (disabled_skills and disabled_skills[rec.name])
+                seen_paths[item.key] = true
+                index[#index + 1] = rec
+            end
+        end
+    end
+
     return index
 end
 
@@ -977,7 +1125,7 @@ local function handle_agent_control(args, ctx)
 end
 
 ---------------------------------------------------------------------------
--- Protected Agent Docs (soul.md / instructions.md) — User-Requested Only
+-- Protected Agent Docs (soul.md / instructions.md) Â— User-Requested Only
 ---------------------------------------------------------------------------
 local function normalize_doc_path(path, ss_root)
     local p = tostring(path or "")
@@ -1290,13 +1438,18 @@ local function execute_tool(name, args_str, registry, skills, ss_root, max_bytes
 
     local raw_out
     if spec.runtime == "builtin_skill" then
-        for _, s in ipairs(skills) do
-            if s.name == args.name then
-                raw_out = read_file(s.path) or "Skill file unreadable."
-                break
+        local disabled = control_ctx and control_ctx.session_state and control_ctx.session_state.disabled_skills
+        if disabled and disabled[args.name] then
+            raw_out = "Skill '" .. tostring(args.name) .. "' is unloaded (disabled)."
+        else
+            for _, s in ipairs(skills) do
+                if s.name == args.name and s.enabled ~= false then
+                    raw_out = read_file(s.path) or "Skill file unreadable."
+                    break
+                end
             end
+            raw_out = raw_out or ("Skill not found: " .. tostring(args.name))
         end
-        raw_out = raw_out or ("Skill not found: " .. tostring(args.name))
 
     elseif spec.runtime == "builtin_pkg" then
         local pkg_mod = require("pkg")
@@ -1772,7 +1925,7 @@ local function stream_completion(cfg, messages, tools, ss_root, net_state, ui)
             if ui and ui.on_log then ui.on_log("info", msg) else io.stderr:write(msg .. "\n") end
         elseif res.retryable and attempt < max_retries then
             local delay = res.retry_after and math.min(30, math.max(1, res.retry_after)) or math.pow(2, attempt)
-            local msg = string.format("[ss chat] %s — retrying in %ds (%d/%d)...",
+            local msg = string.format("[ss chat] %s Â— retrying in %ds (%d/%d)...",
                 res.error_msg, delay, attempt + 1, max_retries)
             if ui and ui.on_log then ui.on_log("error", msg) else io.stderr:write(msg .. "\n") end
             if coroutine.running() ~= nil and not net._sync_sleep then
@@ -1995,7 +2148,13 @@ local function run_agent_turn(cfg, messages, ss_root, os_name, session_state)
             -- Re-scan skills, installed package tools, and journal each step
             sync_journal_from_disk(session_state)
             journal = session_state.journal
-            local skills = load_skills(ss_root)
+            local all_skills = load_skills(ss_root, session_state.disabled_skills)
+            local skills = {}
+            for _, sk in ipairs(all_skills) do
+                if sk.enabled and not sk.parse_error then
+                    skills[#skills + 1] = sk
+                end
+            end
             local registry, raw_schemas = discover_package_tools(ss_root, os_name)
             local disabled = session_state.disabled_tools or {}
             local schemas = {}
@@ -2061,7 +2220,7 @@ local function run_agent_turn(cfg, messages, ss_root, os_name, session_state)
                     })
                     ui.on_log("error", string.format("[tool] Blocked disabled tool '%s'", tostring(fn_name)))
                 else
-                    result = execute_tool(fn_name, fn_args, registry, skills, ss_root, max_bytes, control_ctx)
+                    result = execute_tool(fn_name, fn_args, registry, all_skills, ss_root, max_bytes, control_ctx)
                 end
                 messages[#messages + 1] = {
                     role = "tool",
@@ -2106,6 +2265,666 @@ local function run_agent_turn(cfg, messages, ss_root, os_name, session_state)
 end
 
 ---------------------------------------------------------------------------
+-- Runtime Skill Management (/skills & /api/skills)
+---------------------------------------------------------------------------
+local function find_skill(skills, target)
+    local t = tostring(target or ""):match("^%s*(.-)%s*$")
+    if t == "" then return nil end
+    for _, sk in ipairs(skills) do
+        if sk.name == t or sk.slug == t then
+            return sk
+        end
+    end
+    return nil
+end
+
+local function serialize_skill_info(sk)
+    return {
+        name            = sk.name,
+        slug            = sk.slug,
+        description     = sk.description,
+        path            = sk.path,
+        dir             = sk.dir,
+        source          = sk.source,
+        enabled         = sk.enabled ~= false,
+        has_frontmatter = sk.has_frontmatter == true,
+        parse_error     = sk.parse_error,
+        body            = sk.body,
+        raw             = sk.raw,
+    }
+end
+
+local function serialize_skills_list(skills)
+    local out = {}
+    for _, sk in ipairs(skills) do
+        out[#out + 1] = serialize_skill_info(sk)
+    end
+    return out
+end
+
+local function check_skills(ss_root, disabled_skills, target_name)
+    disabled_skills = disabled_skills or {}
+    local target = (type(target_name) == "string" and target_name:match("%S"))
+        and target_name:match("^%s*(.-)%s*$") or nil
+    local skills_dir = sys.join(ss_root, "skills")
+    local extra = get_extra_skill_map(ss_root)
+    local items = {}
+    local seen_paths = {}
+    local name_counts = {}
+
+    local function inspect_record(rec, missing_md_dir)
+        if missing_md_dir then
+            local slug = missing_md_dir:match("([^/\\]+)$") or missing_md_dir
+            items[#items + 1] = {
+                name     = slug,
+                slug     = slug,
+                path     = sys.join(missing_md_dir, "SKILL.md"),
+                source   = "local",
+                enabled  = false,
+                status   = "error",
+                errors   = { "Missing SKILL.md in skill directory." },
+                warnings = {},
+            }
+            return
+        end
+        local errs = {}
+        local warns = {}
+        if not rec.raw or not rec.raw:match("%S") then
+            errs[#errs + 1] = "SKILL.md is empty."
+        else
+            if not rec.has_frontmatter then
+                errs[#errs + 1] = "Missing leading YAML frontmatter ('--- ... ---')."
+            elseif rec.parse_error then
+                errs[#errs + 1] = "YAML frontmatter error: " .. rec.parse_error
+            else
+                if not rec.frontmatter_name or rec.frontmatter_name == "" then
+                    warns[#warns + 1] = "Missing frontmatter 'name' (falling back to '" .. rec.slug .. "')."
+                elseif rec.source == "local" and rec.frontmatter_name ~= rec.slug then
+                    warns[#warns + 1] = string.format("Frontmatter name '%s' differs from folder '%s'.", rec.frontmatter_name, rec.slug)
+                end
+                if not rec.description or rec.description == "" then
+                    warns[#warns + 1] = "Missing frontmatter 'description'."
+                end
+            end
+            if not rec.body or not rec.body:match("%S") then
+                warns[#warns + 1] = "Instruction body is empty."
+            end
+        end
+        name_counts[rec.name] = (name_counts[rec.name] or 0) + 1
+        items[#items + 1] = {
+            name     = rec.name,
+            slug     = rec.slug,
+            path     = rec.path,
+            source   = rec.source,
+            enabled  = not disabled_skills[rec.name],
+            status   = (#errs > 0) and "error" or ((#warns > 0) and "warning" or "ok"),
+            errors   = errs,
+            warnings = warns,
+        }
+    end
+
+    if sys.is_dir(skills_dir) then
+        local entries = sys.listdir(skills_dir)
+        table.sort(entries, function(a, b) return a.name < b.name end)
+        for _, ent in ipairs(entries) do
+            if ent.is_dir then
+                local dir_path = sys.join(skills_dir, ent.name)
+                local md_path = sys.join(dir_path, "SKILL.md")
+                if not sys.is_file(md_path) then
+                    inspect_record(nil, dir_path)
+                else
+                    local rec = parse_skill_file(md_path, ent.name, "local")
+                    if rec then
+                        seen_paths[normalize_skill_key(md_path)] = true
+                        inspect_record(rec, nil)
+                    end
+                end
+            end
+        end
+    end
+
+    local extra_list = {}
+    for norm_k, path in pairs(extra) do
+        extra_list[#extra_list + 1] = { key = norm_k, path = path }
+    end
+    table.sort(extra_list, function(a, b) return a.path < b.path end)
+    for _, item in ipairs(extra_list) do
+        if not seen_paths[item.key] then
+            if not sys.is_file(item.path) then
+                local slug = (item.path:match("([^/\\]+)[/\\][^/\\]+$") or item.path)
+                items[#items + 1] = {
+                    name     = slug,
+                    slug     = slug,
+                    path     = item.path,
+                    source   = "external",
+                    enabled  = false,
+                    status   = "error",
+                    errors   = { "External skill file missing on disk." },
+                    warnings = {},
+                }
+            else
+                local rec = parse_skill_file(item.path, nil, "external")
+                if rec then
+                    seen_paths[item.key] = true
+                    inspect_record(rec, nil)
+                end
+            end
+        end
+    end
+
+    for _, it in ipairs(items) do
+        if it.name and (name_counts[it.name] or 0) > 1 then
+            it.errors[#it.errors + 1] = "Duplicate skill name '" .. it.name .. "'."
+            it.status = "error"
+        end
+    end
+
+    local filtered = items
+    if target then
+        filtered = {}
+        for _, it in ipairs(items) do
+            if it.name == target or it.slug == target then
+                filtered[#filtered + 1] = it
+            end
+        end
+        if #filtered == 0 then
+            return {
+                ok = false,
+                not_found = true,
+                error = "Skill not found: " .. target,
+                passed = 0,
+                warnings = 0,
+                errors = 1,
+                items = {},
+                message = "Skill not found: " .. target,
+            }
+        end
+    end
+
+    local passed, warns_n, errs_n = 0, 0, 0
+    local lines = {}
+    for _, it in ipairs(filtered) do
+        if it.status == "error" then
+            errs_n = errs_n + 1
+        elseif it.status == "warning" then
+            warns_n = warns_n + 1
+        else
+            passed = passed + 1
+        end
+        local badge = (it.status == "error") and "ERR " or ((it.status == "warning") and "WARN" or "OK  ")
+        local msgs = {}
+        for _, e in ipairs(it.errors) do msgs[#msgs + 1] = "ERROR: " .. e end
+        for _, w in ipairs(it.warnings) do msgs[#msgs + 1] = "WARN: " .. w end
+        local detail = (#msgs > 0) and table.concat(msgs, "; ") or "valid"
+        lines[#lines + 1] = string.format("  [%s] %-18s (%s, %s) â€” %s",
+            badge, it.name, it.enabled and "on" or "off", it.source, detail)
+    end
+
+    if #filtered == 0 then
+        return {
+            ok = true,
+            passed = 0,
+            warnings = 0,
+            errors = 0,
+            items = {},
+            message = "(no skills installed to check)",
+        }
+    end
+
+    table.insert(lines, 1, string.format("Skill Check (%d ok, %d warning(s), %d error(s)):", passed, warns_n, errs_n))
+    return {
+        ok       = (errs_n == 0),
+        passed   = passed,
+        warnings = warns_n,
+        errors   = errs_n,
+        items    = filtered,
+        message  = table.concat(lines, "\n"),
+    }
+end
+
+local function format_skills_list_text(skills)
+    if #skills == 0 then
+        return "(no skills installed) â€” /skills [list|add|load|unload|remove|reload|check]"
+    end
+    local active = 0
+    local lines = {}
+    for _, sk in ipairs(skills) do
+        if sk.enabled then active = active + 1 end
+        local err_tag = sk.parse_error and (" [YAML ERROR: " .. sk.parse_error .. "]") or ""
+        lines[#lines + 1] = string.format("  [%s] %-18s (%s) %s%s",
+            sk.enabled and "on " or "off",
+            sk.name,
+            sk.source or "local",
+            (sk.description ~= "" and sk.description or "(no description)"),
+            err_tag)
+    end
+    table.insert(lines, 1, string.format("Skills (%d active / %d total) â€” /skills [list|add|load|unload|remove|reload|check]:", active, #skills))
+    return table.concat(lines, "\n")
+end
+
+local function skills_usage_text()
+    return table.concat({
+        "Usage: /skills <subcommand> [args...]",
+        "  list                              List all discovered skills and status",
+        "  add <path>                        Import skill folder or SKILL.md into ~/.ss/skills/",
+        "  add <name> | <desc> [| <body>]    Create a new skill in ~/.ss/skills/<name>/SKILL.md",
+        "  load <name | path | *>            Enable a skill or load an external skill path",
+        "  unload <name | *>                 Disable a skill in the current session",
+        "  remove <name>                     Remove skill from ~/.ss/skills/ (or detach external)",
+        "  reload [name]                     Re-scan and re-parse skills from disk",
+        "  check [name]                      Validate skill frontmatter, structure, and duplicates",
+    }, "\n")
+end
+
+local function execute_skills_action(ss_root, session_state, spec)
+    session_state = session_state or {}
+    session_state.disabled_skills = session_state.disabled_skills or {}
+    local disabled = session_state.disabled_skills
+    local action = tostring((type(spec) == "table" and spec.action) or "list"):lower()
+
+    if action == "help" or action == "?" then
+        local skills = load_skills(ss_root, disabled)
+        return { ok = true, message = skills_usage_text(), skills = serialize_skills_list(skills) }
+    end
+
+    if action == "list" or action == "" then
+        local skills = load_skills(ss_root, disabled)
+        return { ok = true, message = format_skills_list_text(skills), skills = serialize_skills_list(skills) }
+    end
+
+    if action == "reload" or action == "refresh" then
+        local extra = get_extra_skill_map(ss_root)
+        local pruned = 0
+        for norm_k, p in pairs(extra) do
+            if not sys.is_file(p) then
+                extra[norm_k] = nil
+                pruned = pruned + 1
+            end
+        end
+        local skills = load_skills(ss_root, disabled)
+        local target = type(spec.name) == "string" and spec.name:match("^%s*(.-)%s*$") or ""
+        if target ~= "" then
+            local sk = find_skill(skills, target)
+            if not sk then
+                return { ok = false, error = "Skill not found on disk: " .. target, message = "Skill not found on disk: " .. target, skills = serialize_skills_list(skills) }
+            end
+            if sk.parse_error then
+                local msg = string.format("Reloaded skill '%s' with YAML error: %s", sk.name, sk.parse_error)
+                return { ok = false, error = msg, message = msg, skills = serialize_skills_list(skills) }
+            end
+            return {
+                ok = true,
+                message = string.format("Reloaded skill '%s' (%s, %s).", sk.name, sk.enabled and "on" or "off", sk.source),
+                skills = serialize_skills_list(skills),
+            }
+        end
+        local active, bad = 0, 0
+        for _, sk in ipairs(skills) do
+            if sk.enabled then active = active + 1 end
+            if sk.parse_error then bad = bad + 1 end
+        end
+        local notes = {}
+        if pruned > 0 then notes[#notes + 1] = string.format("%d missing external path(s) pruned", pruned) end
+        if bad > 0 then notes[#notes + 1] = string.format("%d YAML error(s)", bad) end
+        local suffix = (#notes > 0) and (" (" .. table.concat(notes, ", ") .. ")") or ""
+        return {
+            ok = true,
+            message = string.format("Reloaded skills from disk: %d active / %d discovered%s.", active, #skills, suffix),
+            skills = serialize_skills_list(skills),
+        }
+    end
+
+    if action == "check" or action == "validate" or action == "inspect" then
+        local target = type(spec.name) == "string" and spec.name or nil
+        local chk = check_skills(ss_root, disabled, target)
+        local skills = load_skills(ss_root, disabled)
+        if chk.not_found then
+            return { ok = false, error = chk.error, message = chk.message, check = chk, skills = serialize_skills_list(skills) }
+        end
+        return {
+            ok = true,
+            valid = chk.ok,
+            message = chk.message,
+            check = chk,
+            skills = serialize_skills_list(skills),
+        }
+    end
+
+    if action == "add" or action == "create" or action == "edit" or action == "save" then
+        local is_edit = (action == "edit" or action == "save" or spec.overwrite == true)
+        local raw_path = type(spec.path) == "string" and spec.path:match("^%s*(.-)%s*$") or ""
+        if raw_path ~= "" and not is_edit then
+            local md_path, src_dir, rerr = resolve_skill_path(raw_path, ss_root)
+            if not md_path then
+                return { ok = false, error = rerr, message = rerr }
+            end
+            local parsed = parse_skill_file(md_path, nil, "local")
+            if not parsed then
+                local msg = "Failed reading skill file: " .. md_path
+                return { ok = false, error = msg, message = msg }
+            end
+            if parsed.parse_error then
+                local msg = "Invalid YAML frontmatter in " .. md_path .. ": " .. parsed.parse_error
+                return { ok = false, error = msg, message = msg }
+            end
+            local chosen_name = (type(spec.name) == "string" and spec.name:match("%S"))
+                and spec.name:match("^%s*(.-)%s*$") or parsed.name
+            local slug, serr = sanitize_skill_slug(chosen_name)
+            if not slug then
+                return { ok = false, error = serr, message = serr }
+            end
+            local dst_dir = sys.join(ss_root, "skills", slug)
+            if sys.exists(dst_dir) then
+                local msg = string.format("Skill '%s' already exists at %s. Remove it first or use '/skills load %s'.", slug, dst_dir, raw_path)
+                return { ok = false, error = msg, message = msg }
+            end
+            if src_dir then
+                sys.copy_tree(src_dir, dst_dir)
+            else
+                sys.mkdir_p(dst_dir)
+                sys.copy_file(md_path, sys.join(dst_dir, "SKILL.md"))
+            end
+            -- If custom override name was requested, ensure frontmatter reflects it
+            if type(spec.name) == "string" and spec.name:match("%S") and chosen_name ~= parsed.name then
+                local updated_md = build_skill_md(chosen_name, parsed.description, parsed.body)
+                write_file(sys.join(dst_dir, "SKILL.md"), updated_md)
+            end
+            local final_rec = parse_skill_file(sys.join(dst_dir, "SKILL.md"), slug, "local")
+            if final_rec then disabled[final_rec.name] = nil end
+            local skills = load_skills(ss_root, disabled)
+            return {
+                ok = true,
+                message = string.format("Added skill '%s' to %s.", final_rec and final_rec.name or slug, dst_dir),
+                skills = serialize_skills_list(skills),
+            }
+        end
+
+        local target_name = type(spec.name) == "string" and spec.name:match("^%s*(.-)%s*$") or ""
+        if is_edit then
+            local existing = load_skills(ss_root, disabled)
+            local found = find_skill(existing, target_name)
+            if not found and target_name == "" then
+                return { ok = false, error = "Skill name is required.", message = "Skill name is required." }
+            end
+            local target_md = found and found.path or nil
+            if not target_md then
+                local slug, serr = sanitize_skill_slug(target_name)
+                if not slug then return { ok = false, error = serr, message = serr } end
+                target_md = sys.join(ss_root, "skills", slug, "SKILL.md")
+            end
+            local new_name = (type(spec.new_name) == "string" and spec.new_name:match("%S"))
+                and spec.new_name:match("^%s*(.-)%s*$") or (found and found.name or target_name)
+            local new_desc = type(spec.description) == "string" and spec.description or (found and found.description or "")
+            local new_body = type(spec.instructions) == "string" and spec.instructions
+                or (type(spec.body) == "string" and spec.body or (found and found.body or ""))
+            local content = (type(spec.raw) == "string" and spec.raw:match("%S"))
+                and spec.raw or build_skill_md(new_name, new_desc, new_body)
+            local ok_w, werr = write_file(target_md, content)
+            if not ok_w then
+                local msg = "Failed writing skill file: " .. tostring(werr)
+                return { ok = false, error = msg, message = msg }
+            end
+            if found and found.name ~= new_name then
+                disabled[found.name] = nil
+            end
+            disabled[new_name] = nil
+            local skills = load_skills(ss_root, disabled)
+            return {
+                ok = true,
+                message = string.format("Saved skill '%s' (%s).", new_name, target_md),
+                skills = serialize_skills_list(skills),
+            }
+        end
+
+        local slug, serr = sanitize_skill_slug(target_name)
+        if not slug then
+            local msg = serr .. "\n" .. skills_usage_text()
+            return { ok = false, error = serr, message = msg }
+        end
+        local dst_dir = sys.join(ss_root, "skills", slug)
+        if sys.exists(dst_dir) then
+            local msg = string.format("Skill '%s' already exists at %s.", slug, dst_dir)
+            return { ok = false, error = msg, message = msg }
+        end
+        local desc = type(spec.description) == "string" and spec.description:match("^%s*(.-)%s*$") or ""
+        if desc == "" then desc = "Custom skill: " .. target_name end
+        local body = type(spec.instructions) == "string" and spec.instructions
+            or (type(spec.body) == "string" and spec.body or "")
+        local md_content = (type(spec.raw) == "string" and spec.raw:match("%S"))
+            and spec.raw or build_skill_md(target_name, desc, body)
+        local md_path = sys.join(dst_dir, "SKILL.md")
+        local ok_w, werr = write_file(md_path, md_content)
+        if not ok_w then
+            local msg = "Failed creating skill: " .. tostring(werr)
+            return { ok = false, error = msg, message = msg }
+        end
+        disabled[target_name] = nil
+        local skills = load_skills(ss_root, disabled)
+        return {
+            ok = true,
+            message = string.format("Added skill '%s' at %s.", target_name, md_path),
+            skills = serialize_skills_list(skills),
+        }
+    end
+
+    if action == "load" or action == "enable" then
+        local raw_path = type(spec.path) == "string" and spec.path:match("^%s*(.-)%s*$") or ""
+        local target = type(spec.name) == "string" and spec.name:match("^%s*(.-)%s*$") or ""
+        if target == "*" then
+            local skills = load_skills(ss_root, disabled)
+            for _, sk in ipairs(skills) do disabled[sk.name] = nil end
+            skills = load_skills(ss_root, disabled)
+            return { ok = true, message = string.format("Loaded (enabled) all %d skill(s).", #skills), skills = serialize_skills_list(skills) }
+        end
+        local candidate = (raw_path ~= "") and raw_path or target
+        if candidate == "" then
+            local msg = "Usage: /skills load <skill_name | path/to/skill_or_SKILL.md>"
+            return { ok = false, error = msg, message = msg }
+        end
+        local looks_like_path = (raw_path ~= "") or candidate:find("[/\\]") or candidate:match("%.md$")
+            or sys.is_dir(candidate) or sys.is_file(candidate)
+        if looks_like_path then
+            local md_path, _, rerr = resolve_skill_path(candidate, ss_root)
+            if not md_path then
+                return { ok = false, error = rerr, message = rerr }
+            end
+            local parsed = parse_skill_file(md_path, nil, "external")
+            if not parsed then
+                local msg = "Cannot read skill file: " .. md_path
+                return { ok = false, error = msg, message = msg }
+            end
+            if parsed.parse_error then
+                local msg = "Failed loading skill (YAML error): " .. parsed.parse_error
+                return { ok = false, error = msg, message = msg }
+            end
+            local skills_dir = sys.join(ss_root, "skills")
+            if not is_path_inside(md_path, skills_dir) then
+                local extra = get_extra_skill_map(ss_root)
+                extra[normalize_skill_key(md_path)] = md_path
+            end
+            disabled[parsed.name] = nil
+            local skills = load_skills(ss_root, disabled)
+            return {
+                ok = true,
+                message = string.format("Loaded skill '%s' from %s.", parsed.name, md_path),
+                skills = serialize_skills_list(skills),
+            }
+        end
+        local skills = load_skills(ss_root, disabled)
+        local found = find_skill(skills, candidate)
+        if not found then
+            local msg = "Unknown skill '" .. candidate .. "'. Run '/skills reload' or pass a path to a skill directory or SKILL.md."
+            return { ok = false, error = msg, message = msg, skills = serialize_skills_list(skills) }
+        end
+        disabled[found.name] = nil
+        skills = load_skills(ss_root, disabled)
+        return {
+            ok = true,
+            message = "Loaded (enabled) skill: " .. found.name,
+            skills = serialize_skills_list(skills),
+        }
+    end
+
+    if action == "unload" or action == "disable" then
+        local target = type(spec.name) == "string" and spec.name:match("^%s*(.-)%s*$") or ""
+        if target == "" then
+            local msg = "Usage: /skills unload <skill_name | *>"
+            return { ok = false, error = msg, message = msg }
+        end
+        local skills = load_skills(ss_root, disabled)
+        if target == "*" then
+            for _, sk in ipairs(skills) do disabled[sk.name] = true end
+            skills = load_skills(ss_root, disabled)
+            return { ok = true, message = string.format("Unloaded (disabled) all %d skill(s).", #skills), skills = serialize_skills_list(skills) }
+        end
+        local found = find_skill(skills, target)
+        if not found then
+            local msg = "Unknown skill '" .. target .. "'."
+            return { ok = false, error = msg, message = msg, skills = serialize_skills_list(skills) }
+        end
+        disabled[found.name] = true
+        skills = load_skills(ss_root, disabled)
+        return {
+            ok = true,
+            message = "Unloaded (disabled) skill: " .. found.name,
+            skills = serialize_skills_list(skills),
+        }
+    end
+
+    if action == "remove" or action == "delete" or action == "rm" then
+        local target = type(spec.name) == "string" and spec.name:match("^%s*(.-)%s*$") or ""
+        if target == "" then
+            local msg = "Usage: /skills remove <skill_name>"
+            return { ok = false, error = msg, message = msg }
+        end
+        local skills = load_skills(ss_root, disabled)
+        local found = find_skill(skills, target)
+        local skills_dir = sys.join(ss_root, "skills")
+
+        if not found then
+            -- Also allow removing broken directory inside skills/<target>
+            local slug = sanitize_skill_slug(target)
+            if slug then
+                local candidate_dir = sys.join(skills_dir, slug)
+                if sys.is_dir(candidate_dir) and is_path_inside(candidate_dir, skills_dir) then
+                    sys.rm_rf(candidate_dir)
+                    disabled[target] = nil
+                    skills = load_skills(ss_root, disabled)
+                    return {
+                        ok = true,
+                        message = "Removed skill directory: " .. candidate_dir,
+                        skills = serialize_skills_list(skills),
+                    }
+                end
+            end
+            local msg = "Skill not found: " .. target
+            return { ok = false, error = msg, message = msg, skills = serialize_skills_list(skills) }
+        end
+
+        if found.source == "external" then
+            local extra = get_extra_skill_map(ss_root)
+            extra[normalize_skill_key(found.path)] = nil
+            disabled[found.name] = nil
+            skills = load_skills(ss_root, disabled)
+            return {
+                ok = true,
+                message = string.format("Removed external skill '%s' from runtime (%s untouched).", found.name, found.path),
+                skills = serialize_skills_list(skills),
+            }
+        end
+
+        if not is_path_inside(found.dir, skills_dir) then
+            local msg = "Refusing to delete directory outside skills/: " .. tostring(found.dir)
+            return { ok = false, error = msg, message = msg }
+        end
+        sys.rm_rf(found.dir)
+        disabled[found.name] = nil
+        skills = load_skills(ss_root, disabled)
+        return {
+            ok = true,
+            message = string.format("Removed skill '%s' from %s.", found.name, found.dir),
+            skills = serialize_skills_list(skills),
+        }
+    end
+
+    local msg = string.format("Unknown /skills subcommand '%s'.\n%s", action, skills_usage_text())
+    return { ok = false, error = "Unknown /skills subcommand: " .. action, message = msg }
+end
+
+local function parse_skills_slash_and_run(ss_root, session_state, arg_str)
+    local trimmed = tostring(arg_str or ""):match("^%s*(.-)%s*$")
+    if trimmed == "" then
+        return execute_skills_action(ss_root, session_state, { action = "list" })
+    end
+    local sub, rest = trimmed:match("^(%S+)%s*(.*)$")
+    sub = (sub or "list"):lower()
+    rest = (rest or ""):match("^%s*(.-)%s*$")
+
+    if sub == "add" or sub == "create" then
+        if rest == "" then
+            local msg = "Usage: /skills add <path> | /skills add <name> [| <description> [| <instructions>]]"
+            return { ok = false, error = msg, message = msg }
+        end
+        if rest:find("|", 1, true) then
+            local p1, after1 = rest:match("^([^|]*)|(.*)$")
+            local p2, p3 = after1:match("^([^|]*)|(.*)$")
+            if not p2 then
+                p2 = after1
+                p3 = ""
+            end
+            return execute_skills_action(ss_root, session_state, {
+                action       = "add",
+                name         = unquote_arg(p1),
+                description  = (p2 or ""):match("^%s*(.-)%s*$"),
+                instructions = (p3 or ""):match("^%s*(.-)%s*$"),
+            })
+        end
+        local unq = unquote_arg(rest)
+        local md_whole = resolve_skill_path(unq, ss_root)
+        if md_whole then
+            return execute_skills_action(ss_root, session_state, { action = "add", path = unq })
+        end
+        local tok1, rem = rest:match("^(%S+)%s*(.*)$")
+        tok1 = unquote_arg(tok1 or "")
+        rem = (rem or ""):match("^%s*(.-)%s*$")
+        if tok1:find("[/\\]") or tok1:match("%.md$") then
+            return execute_skills_action(ss_root, session_state, { action = "add", path = tok1 })
+        end
+        if rem ~= "" then
+            local rem_unq = unquote_arg(rem)
+            local md_rem = resolve_skill_path(rem_unq, ss_root)
+            if md_rem or rem_unq:find("[/\\]") or rem_unq:match("%.md$") then
+                return execute_skills_action(ss_root, session_state, { action = "add", name = tok1, path = rem_unq })
+            end
+        end
+        return execute_skills_action(ss_root, session_state, {
+            action      = "add",
+            name        = tok1,
+            description = unquote_arg(rem),
+        })
+    elseif sub == "load" or sub == "enable" then
+        local target = unquote_arg(rest)
+        return execute_skills_action(ss_root, session_state, { action = "load", name = target })
+    elseif sub == "unload" or sub == "disable" then
+        local target = unquote_arg(rest)
+        return execute_skills_action(ss_root, session_state, { action = "unload", name = target })
+    elseif sub == "remove" or sub == "delete" or sub == "rm" then
+        local target = unquote_arg(rest)
+        return execute_skills_action(ss_root, session_state, { action = "remove", name = target })
+    elseif sub == "reload" or sub == "refresh" then
+        local target = unquote_arg(rest)
+        return execute_skills_action(ss_root, session_state, { action = "reload", name = target })
+    elseif sub == "check" or sub == "validate" or sub == "inspect" then
+        local target = unquote_arg(rest)
+        return execute_skills_action(ss_root, session_state, { action = "check", name = target })
+    elseif sub == "list" or sub == "help" or sub == "?" then
+        return execute_skills_action(ss_root, session_state, { action = sub })
+    else
+        return execute_skills_action(ss_root, session_state, { action = sub, name = unquote_arg(rest) })
+    end
+end
+
+---------------------------------------------------------------------------
 -- Interactive Slash / Colon Command Dispatcher (Backend)
 ---------------------------------------------------------------------------
 local function handle_slash_command(line, cfg, messages, ss_root, target_os, session_state, tui_mod)
@@ -2127,8 +2946,8 @@ local function handle_slash_command(line, cfg, messages, ss_root, target_os, ses
             { name = "/clear",   args = "",       desc = "Clear conversation history" },
             { name = "/journal", args = "",       desc = "Show recent journal entries" },
             { name = "/memory",  args = "",       desc = "Show MEMORY.md" },
-            { name = "/tools",   args = "",       desc = "List active tools" },
-            { name = "/skills",  args = "",       desc = "List available skills" },
+            { name = "/tools",   args = "[list|load|unload|refresh]",              desc = "Manage & reload daemon tools" },
+            { name = "/skills",  args = "[add|load|unload|remove|reload|check]",    desc = "Manage & validate daemon skills" },
             { name = ":edit",    args = "",       desc = "Edit multi-line prompt in vim" },
             { name = ":log",     args = "",       desc = "View full session transcript in vim -R" },
             { name = ":view",    args = "<path>", desc = "Open file read-only in vim -R" },
@@ -2265,20 +3084,12 @@ local function handle_slash_command(line, cfg, messages, ss_root, target_os, ses
                 lines[#lines + 1] = string.format("  [%s] %-18s (%s) %s",
                     is_on and "on " or "off", tname, rt, s["function"].description)
             end
-            table.insert(lines, 1, string.format("Tools (%d active / %d total) — /tools [list|load <name|path>|unload <name>|refresh]:", active, #schemas))
+            table.insert(lines, 1, string.format("Tools (%d active / %d total) Â— /tools [list|load <name|path>|unload <name>|refresh]:", active, #schemas))
             ui.on_log("info", table.concat(lines, "\n"))
         end
     elseif cmd == "skills" then
-        local skills = load_skills(ss_root)
-        if #skills == 0 then
-            ui.on_log("info", "(no skills installed)")
-        else
-            local lines = { string.format("Skills (%d):", #skills) }
-            for _, sk in ipairs(skills) do
-                lines[#lines + 1] = string.format("  %-18s %s", sk.name, sk.description)
-            end
-            ui.on_log("info", table.concat(lines, "\n"))
-        end
+        local res = parse_skills_slash_and_run(ss_root, session_state, arg)
+        ui.on_log(res.ok and "info" or "error", res.message or res.error or "(done)")
     else
         ui.on_log("error", "Unknown command '" .. line:sub(1, 1) .. cmd .. "'. Type /help for available commands.")
     end
@@ -2334,6 +3145,7 @@ function M.new_backend_session(ss_root, os_name, cfg, session_id)
             usage = { prompt = 0, completion = 0, total = 0, cached = 0, reasoning = 0, exact = false },
             net_state = { disable_stream_options = false },
             disabled_tools = {},
+            disabled_skills = {},
             task_entry = nil,
             ui = nil,
         },
@@ -2399,6 +3211,33 @@ function M.set_tools_state(sess, spec)
         return true, M.get_tools_info(sess)
     end
     return false, "Expected { name, enabled } or { tools = { ... } }"
+end
+
+function M.get_skills_info(sess)
+    local disabled = (sess.session_state and sess.session_state.disabled_skills) or {}
+    return serialize_skills_list(load_skills(sess.ss_root, disabled))
+end
+
+function M.mutate_skills(sess, spec)
+    if type(spec) ~= "table" then
+        return { ok = false, error = "Invalid skills payload" }
+    end
+    if not sess.session_state.disabled_skills then
+        sess.session_state.disabled_skills = {}
+    end
+    if type(spec.command) == "string" then
+        local cmd_str = spec.command:match("^%s*(.-)%s*$")
+        if cmd_str:lower():sub(1, 7) == "/skills" then
+            cmd_str = cmd_str:sub(8):match("^%s*(.-)%s*$")
+        elseif cmd_str:lower():sub(1, 6) == "skills" and (cmd_str:sub(7, 7) == "" or cmd_str:sub(7, 7):match("%s")) then
+            cmd_str = cmd_str:sub(7):match("^%s*(.-)%s*$")
+        end
+        return parse_skills_slash_and_run(sess.ss_root, sess.session_state, cmd_str)
+    end
+    if type(spec.name) == "string" and spec.name ~= "" and spec.enabled ~= nil and spec.action == nil then
+        spec.action = (spec.enabled == false) and "unload" or "load"
+    end
+    return execute_skills_action(sess.ss_root, sess.session_state, spec)
 end
 
 function M.get_journal(sess)
@@ -2573,7 +3412,7 @@ function M.run(script_dir, argv)
             history_file = sys.join(ss_root, "history.txt"),
             tty_file = cfg.tui_tty_file,
             ss_root = ss_root,
-            welcome = string.format("Daemon PID %s | session=%s | %s — :edit :log :view :open or /help",
+            welcome = string.format("Daemon PID %s | session=%s | %s Â— :edit :log :view :open or /help",
                 tostring(client.daemon_pid or "?"), tostring(client.session_id), tostring(client.model)),
             get_transcript = function()
                 return client:get_transcript()
@@ -2591,7 +3430,7 @@ function M.run(script_dir, argv)
                         if badge and badge ~= "" then tui_state.token_text = badge end
                     end,
                     on_user = function(text)
-                        tui_state:set_tail("› " .. text, "info")
+                        tui_state:set_tail("Â› " .. text, "info")
                     end,
                     on_done = function()
                         tui_state.model = client.model or tui_state.model
@@ -2639,7 +3478,7 @@ function M.run(script_dir, argv)
 
     -- Fallback piped/non-TTY line REPL (still routes exclusively through daemon)
     local cli_ui = make_cli_ui()
-    io.write(string.format("ss chat (%s @ %s, daemon pid=%s, session=%s) — type /help or 'exit' to quit\n",
+    io.write(string.format("ss chat (%s @ %s, daemon pid=%s, session=%s) Â— type /help or 'exit' to quit\n",
         tostring(client.model), tostring(client.base_url), tostring(client.daemon_pid or "?"), tostring(client.session_id)))
     while true do
         io.write("\n> ")
