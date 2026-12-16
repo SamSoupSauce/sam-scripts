@@ -644,8 +644,8 @@ function M.list_packages()
     local p = io.popen('dir /s /b "' .. base:gsub("/", "\\") .. '\\package.json" 2>nul')
     if p then
       for line in p:lines() do
-        line = line:gsub("\r$", "")
-        local raw = read_file(line)
+        local clean_line = line:gsub("\r$", "")
+        local raw = read_file(clean_line)
         local m = raw and M.parse_manifest(raw)
         if m then
           m.supported = M.supports_os(m)
@@ -767,6 +767,39 @@ function M.run_command(args)
     M.print_help()
     return 1
   end
+end
+
+
+function M.run(script_dir, argv, io_hooks)
+  local args = {}
+  local auto_yes = false
+  for i, v in ipairs(argv or {}) do
+    if v == "-y" or v == "--yes" then
+      auto_yes = true
+    else
+      args[#args + 1] = v
+    end
+  end
+  if (args[1] == "install" or args[1] == "remove" or args[1] == "uninstall" or args[1] == "clear") and not auto_yes then
+    if io_hooks and type(io_hooks.prompt) == "function" then
+      io_hooks.prompt("Run pkg " .. table.concat(args, " ") .. "? [y/N]: ")
+    end
+  end
+  local out_fn = (io_hooks and type(io_hooks.print) == "function") and io_hooks.print or print
+  local orig_print = _G.print
+  _G.print = function(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[i] = tostring(select(i, ...)) end
+    out_fn(table.concat(parts, "\t"))
+  end
+  local ok_run, res = xpcall(function()
+    return M.run_command(args)
+  end, debug.traceback)
+  _G.print = orig_print
+  if not ok_run then
+    error(res)
+  end
+  return res
 end
 
 return M

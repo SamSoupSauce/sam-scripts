@@ -1372,6 +1372,7 @@ local function handle_update_memory(args, ctx)
         mode = mode,
         path = dst,
         bytes = #updated,
+        content = updated,
         note = "MEMORY.md updated; changes take effect in the system prompt on the next step."
     })
 end
@@ -1418,6 +1419,7 @@ local function handle_update_agent_doc(args, ctx)
         mode = mode,
         path = dst,
         bytes = #updated,
+        content = updated,
         note = "Updated; changes take effect in the system prompt on the next step."
     })
 end
@@ -2142,6 +2144,7 @@ local function run_agent_turn(cfg, messages, ss_root, os_name, session_state)
     local final_text = ""
 
     local ok_turn, turn_err = xpcall(function()
+        ::continue_turn_loop::
         while turn_state.step <= turn_state.max_steps do
             attempt_entry.steps = turn_state.step
 
@@ -2233,10 +2236,34 @@ local function run_agent_turn(cfg, messages, ss_root, os_name, session_state)
             turn_state.step = turn_state.step + 1
         end
 
-        ui.on_log("error", "[ss chat] Reached max_steps (" .. turn_state.max_steps .. ")")
-        if turn_state.task_entry and turn_state.task_entry.status == "in_progress" then
-            turn_state.task_entry.status = "max_steps_reached"
+        local ext_sets = turn_state.extension_sets or 0
+        local next_sets = ext_sets + 1
+        local ask_stuck = (next_sets >= 3)
+        local check_prompt = ask_stuck
+            and string.format("[System Turn Check] Reached %d steps (extension set #%d of 8 turns). Do NOT stop early or give up on failures—diagnose errors, fix what is broken, and verify every claim with real tool output. Only start your reply with 'DONE' if the full task is verified complete; otherwise keep working and use your next 8 turns.", turn_state.max_steps, ext_sets)
+            or string.format("[System Turn Check] Reached %d steps. Keep pushing forward—verify your work, fix any errors or edge cases you hit, and don't settle for partial or unverified results. Start with 'DONE' ONLY when everything requested is actually complete and verified; otherwise continue for 8 more turns.", turn_state.max_steps)
+        ui.on_log("info", string.format("[ss chat] Reached %d steps — checking if done (extension set #%d)...", turn_state.max_steps, next_sets))
+        messages[#messages + 1] = { role = "user", content = check_prompt }
+        local chk_res = stream_completion(cfg, messages, schemas, ss_root, session_state.net_state, ui)
+        local chk_msg = chk_res.message
+        messages[#messages + 1] = chk_msg
+        local chk_txt = tostring(chk_msg.content or ""):match("^%s*(.-)%s*$")
+        if (not chk_msg.tool_calls or #chk_msg.tool_calls == 0) and chk_txt:match("^[Dd][Oo][Nn][Ee]%f[%W]") then
+            if chk_txt ~= "" then final_text = chk_txt end
+            if turn_state.task_entry and turn_state.task_entry.status == "in_progress" then
+                turn_state.task_entry.status = "completed"
+            end
+            return
         end
+        turn_state.extension_sets = next_sets
+        turn_state.max_steps = turn_state.max_steps + 8
+        local notice = ask_stuck
+            and string.format("[System] Granted 8 more turns (max_steps=%d, set #%d). Verify you are not stuck before repeating steps.", turn_state.max_steps, next_sets)
+            or string.format("[System] Granted 8 more turns (max_steps=%d, set #%d). Continue.", turn_state.max_steps, next_sets)
+        ui.on_log("info", notice)
+        messages[#messages + 1] = { role = "user", content = notice }
+        turn_state.step = turn_state.step + 1
+        goto continue_turn_loop
     end, debug.traceback)
 
     if not ok_turn and turn_state.task_entry then
@@ -3150,6 +3177,38 @@ function M.new_backend_session(ss_root, os_name, cfg, session_id)
             ui = nil,
         },
     }
+end
+
+function M.exec_tool(sess, tool_name, args_val)
+    local tname = tostring(tool_name or "")
+    if tname == "" then
+        return { ok = false, error = "Missing tool name" }
+    end
+    local args_str
+    if type(args_val) == "string" then
+        args_str = args_val
+    elseif type(args_val) == "table" then
+        args_str = json.encode(args_val)
+    else
+        args_str = "{}"
+    end
+    local registry, schemas = discover_package_tools(sess.ss_root, sess.os_name)
+    local all_skills = load_skills(sess.ss_root, (sess.session_state and sess.session_state.disabled_skills) or {})
+    local control_ctx = {
+        cfg = sess.cfg,
+        messages = sess.messages,
+        schemas = schemas,
+        session_state = sess.session_state,
+        turn_state = sess.turn_state or { step = 1, max_steps = 8 },
+        ss_root = sess.ss_root,
+        ui = nil,
+    }
+    local raw = execute_tool(tname, args_str, registry, all_skills, sess.ss_root, 65536, control_ctx)
+    local ok_j, decoded = pcall(json.decode, tostring(raw or ""))
+    if ok_j and type(decoded) == "table" then
+        return decoded
+    end
+    return { ok = true, output = tostring(raw or "") }
 end
 
 function M.get_tools_info(sess)

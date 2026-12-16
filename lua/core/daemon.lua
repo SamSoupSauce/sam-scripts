@@ -414,6 +414,18 @@ function M.new_http_handlers(ss_root, script_dir)
             return { ok = true, session_id = sess.id, tools = res_or_err }
         end,
 
+        exec_tool = function(body)
+            local sess = get_session_obj(body)
+            local tname = body.tool or body.name
+            local targs = body.arguments or body.args or {}
+            local res = chat.exec_tool(sess, tname, targs)
+            if type(res) == "table" then
+                if res.ok == nil then res.ok = true end
+                return res
+            end
+            return { ok = true, output = tostring(res or "") }
+        end,
+
         get_skills = function(sid)
             local sess = get_session_obj({ session_id = sid or "default" })
             return chat.get_skills_info(sess)
@@ -504,6 +516,30 @@ function M.new_http_handlers(ss_root, script_dir)
             end
         end,
 
+        update_session = function(body)
+            local sid = (type(body.session_id) == "string" and body.session_id ~= "") and body.session_id or "default"
+            local sess = get_session_obj({ session_id = sid })
+            if type(body.provider) == "table" then
+                if type(body.provider.model) == "string" and body.provider.model ~= "" then sess.cfg.model = body.provider.model end
+                if type(body.provider.url) == "string" and body.provider.url ~= "" then sess.cfg.base_url = body.provider.url end
+                if type(body.provider.token) == "string" then sess.cfg.api_key = body.provider.token end
+            end
+            if type(body.persona) == "table" then sess.cfg.persona = body.persona end
+            if type(body.sampling) == "table" then sess.cfg.sampling = body.sampling end
+            if body.clear_history == true then
+                for i = #sess.messages, 2, -1 do sess.messages[i] = nil end
+                sess.transcript = {}
+                sess.session_state.task_entry = nil
+            end
+            return { ok = true, session_id = sess.id, message_count = #sess.messages }
+        end,
+        reload_all_configs = function()
+            for _, sess in pairs(sessions) do
+                local fresh = chat.load_config(ss_root, {})
+                for k, v in pairs(fresh) do sess.cfg[k] = v end
+            end
+            return true
+        end,
         run_pkg = function(body)
             local lines = {}
             local prev_cwd = sys.getcwd()
@@ -930,8 +966,9 @@ function M.cli(script_dir, raw_args)
 
     elseif action == "start" then
         local conn, st = M.ensure_running(ss_root, { script_dir = script_dir })
-        print(string.format("[ss daemon] running: pid=%d url=http://%s:%d",
-            st.pid or conn.pid or 0, conn.host, conn.port))
+        local tok = conn.token or M.read_token(ss_root) or ""
+        print(string.format("[ss daemon] running: pid=%d url=http://%s:%d token=%s",
+            st.pid or conn.pid or 0, conn.host, conn.port, tok))
         return
 
     elseif action == "stop" then

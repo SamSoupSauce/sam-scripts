@@ -1,3 +1,53 @@
+-- BEGIN SS_API_CONFIG_HANDLER
+local function ss_api_config_path(ss_root)
+  local base = ss_root or ((os.getenv("HOME") or os.getenv("USERPROFILE") or ".") .. "/.ss")
+  local p = base .. "/config.lua"
+  local f = io.open(p, "r")
+  if f then f:close(); return p end
+  local f2 = io.open("./config.lua", "r")
+  if f2 then f2:close(); return "./config.lua" end
+  return p
+end
+
+local function ss_handle_api_config(method, body, ss_root)
+  local p = ss_api_config_path(ss_root)
+  if method == "GET" then
+    local f = io.open(p, "r")
+    if not f then
+      f = io.open((ss_root or ".") .. "/config.lua.default", "r")
+    end
+    if not f then
+      return 404, { ok = false, error = "config.lua not found", path = p }
+    end
+    local raw = f:read("*a")
+    f:close()
+    return 200, { ok = true, raw = raw, path = p }
+  elseif method == "POST" then
+    local raw_to_write = body or ""
+    local json_raw = raw_to_write:match('"raw"%s*:%s*"(.-)"')
+    if raw_to_write:match("^%s*%{") and json_raw then
+      raw_to_write = json_raw
+        :gsub("\\n", "\n")
+        :gsub("\\r", "\r")
+        :gsub("\\t", "\t")
+        :gsub('\\"', '"')
+        :gsub("\\\\", "\\")
+    end
+    if #raw_to_write == 0 then
+      return 400, { ok = false, error = "empty config payload" }
+    end
+    local f, err = io.open(p, "w")
+    if not f then
+      return 500, { ok = false, error = tostring(err), path = p }
+    end
+    f:write(raw_to_write)
+    f:close()
+    return 200, { ok = true, path = p }
+  end
+  return 405, { ok = false, error = "method not allowed" }
+end
+-- END SS_API_CONFIG_HANDLER
+
 -- lib/http_server.lua — Coroutine-driven non-blocking HTTP/1.1 + SSE daemon server
 local sys  = require("sys")
 local json = require("json")
@@ -260,6 +310,12 @@ function M.new(opts)
         if req.method == "GET" and (path == "/" or path == "/index.html") then
             return self:serve_static("index.html")
         end
+        if req.method == "GET" and path == "/app.js" then
+            return self:serve_static("app.js")
+        end
+        if req.method == "GET" and path == "/favicon.ico" then
+            return format_http_response(204, { ["Content-Length"] = "0" }, "")
+        end
         if req.method == "GET" and path:sub(1, 5) == "/web/" then
             return self:serve_static(path:sub(6))
         end
@@ -287,6 +343,14 @@ function M.new(opts)
             sess_data.ok = true
             sess_data.busy = (self.active_co ~= nil or #self.task_queue > 0)
             return json_resp(200, sess_data)
+
+        elseif req.method == "POST" and path == "/api/session" then
+            local ok_b, body = pcall(json.decode, req.body ~= "" and req.body or "{}")
+            if not ok_b or type(body) ~= "table" then
+                return json_resp(400, { ok = false, error = "Invalid JSON body" })
+            end
+            local res = self.handlers.update_session and self.handlers.update_session(body) or { ok = true }
+            return json_resp(200, res)
 
         elseif req.method == "POST" and path == "/api/chat" then
             local ok_b, body = pcall(json.decode, req.body ~= "" and req.body or "{}")
@@ -334,6 +398,14 @@ function M.new(opts)
             end
             return json_resp(res.ok and 200 or 400, res)
 
+        elseif req.method == "POST" and path == "/api/tools/exec" then
+            local ok_b, body = pcall(json.decode, req.body ~= "" and req.body or "{}")
+            if not ok_b or type(body) ~= "table" then
+                return json_resp(400, { ok = false, error = "Invalid JSON body" })
+            end
+            local res = self.handlers.exec_tool and self.handlers.exec_tool(body) or { ok = false, error = "exec_tool handler unavailable" }
+            return json_resp(res.ok == false and 400 or 200, res)
+
         elseif req.method == "GET" and path == "/api/skills" then
             local sid = (req.query and req.query.session_id) or "default"
             local skills = self.handlers.get_skills and self.handlers.get_skills(sid) or {}
@@ -377,6 +449,12 @@ function M.new(opts)
             local entries = self.handlers.get_journal and self.handlers.get_journal(sid) or {}
             return json_resp(200, { ok = true, session_id = sid, journal = entries })
 
+        elseif req.method == "GET" and path == "/api/config" then
+            local code, payload = ss_handle_api_config("GET", "", self.ss_root)
+            return json_resp(code, payload)
+        elseif req.method == "POST" and path == "/api/config" then
+            local code, payload = ss_handle_api_config("POST", req.body or "", self.ss_root)
+            return json_resp(code, payload)
         elseif req.method == "POST" and path == "/api/journal" then
             local ok_b, body = pcall(json.decode, req.body ~= "" and req.body or "{}")
             if not ok_b or type(body) ~= "table" then
