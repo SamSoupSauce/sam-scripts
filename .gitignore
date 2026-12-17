@@ -44,3 +44,7 @@ pkg/artifacts/*
 
 # Binaries
 bin/*
+
+# Intermediate build directories
+libraries/*-build/*
+libraries/*-src/*
